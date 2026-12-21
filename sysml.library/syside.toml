@@ -1,0 +1,2 @@
+std = "."
+include = ["../../AADL-Library/aadl.library", "../AADLpp"]

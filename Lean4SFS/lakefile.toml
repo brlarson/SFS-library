@@ -1,0 +1,29 @@
+# The public part of Lean4SFS:  the SFS semantics, linear temporal logic, and the proof-obligation
+# library, enough for a model's proofs (which `import PO`) to be checked with `lake build`.
+name = "SFS"
+defaultTargets = ["SFS", "Temporal", "RootAS", "CoreAS", "Assert", "PO", "LTL"]
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4.git"
+
+[[lean_lib]]
+name = "SFS"
+
+[[lean_lib]]
+name = "Temporal"
+
+[[lean_lib]]
+name = "RootAS"
+
+[[lean_lib]]
+name = "CoreAS"
+
+[[lean_lib]]
+name = "Assert"
+
+[[lean_lib]]
+name = "PO"
+
+[[lean_lib]]
+name = "LTL"

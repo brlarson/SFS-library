@@ -426,7 +426,8 @@ Applied identically in either file type:
   PO_2.lean's theorems (`#check` with `pp.numericTypes`, `open Classical` for their `if`s'
   decidability).
   `po_conclude h hA` applies an obligation whose `P` is `true`, `(A) implies (Q)`.
-- Run `python3 tools/vacuity-sweep.py` after changing formulas or the DSL. It classifies every `@Assert`
+- Run the vacuity sweep after changing formulas or the DSL:  `python3 -B tools/vacuity-sweep.py` in the SFS
+  Proof Assistant (a clone beside this one), which reads this library. It classifies every `@Assert`
   by what it elaborates to and exits non-zero if any formula type-checks without being a proposition — a
   failure `lake build` and `#check` both accept silently.
 

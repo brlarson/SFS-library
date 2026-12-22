@@ -1005,11 +1005,125 @@ noncomputable instance itemModel : ItemT :=
   ⟨Classical.choose item_exists, (Classical.choose_spec item_exists).1,
     (Classical.choose_spec item_exists).2⟩
 
+/-! ### Ticks:  the instants at which something changes
+
+Restated 2026-12-22.  `finitePartition` was an axiom about every function of time, `TVal α` for
+every `α`.  Time itself is one (`fun t => t`), so it made `Time` finite, and `Time` being all of
+`[0, now]`, made `now = 0`:  no positive time ever passed.  What it was for is that the system's
+own values, its occurrences', change at finitely many instants.  That is now part of what an
+`Occurrence` is (`Discrete`), and `finitePartition` is a theorem.  Time is dense, superdense with
+its microsteps, and has no granularity:  the ticks are any finitely many of its instants, however
+close, and a function of time that is not an occurrence -- a clock, a formula, a timeout -- need
+not be constant between them. -/
+
+/-- The ticks:  finitely many instants, in order, from `start` to `now`.  Which they are stays
+opaque. -/
+class TickModel where
+  tickCount : ℕ
+  ticks : Fin (tickCount + 1) → Time
+  ticks_zero : ticks 0 = ⟨0, TIME_nonempty⟩
+  ticks_last : ticks (Fin.last tickCount) = ⟨nowI, dl_nowt⟩
+  ticks_mono : ∀ i j : Fin (tickCount + 1), i < j → (ticks i).val ≺ (ticks j).val
+export TickModel (tickCount ticks ticks_zero ticks_last ticks_mono)
+
+/-- There are such ticks, whatever `now` is:  `start` and `now`, or `start` alone if they are the
+same instant. -/
+theorem ticks_exist : Nonempty TickModel := by
+  by_cases h : (0 : Instant) = nowI
+  · exact ⟨{ tickCount := 0, ticks := fun _ => ⟨0, TIME_nonempty⟩, ticks_zero := rfl
+             ticks_last := Subtype.ext h
+             ticks_mono := fun i j hij => by have := i.isLt; have := j.isLt; have : i.val < j.val := hij; omega }⟩
+  · refine ⟨{ tickCount := 1
+              ticks := fun i => if i = 0 then ⟨0, TIME_nonempty⟩ else ⟨nowI, dl_nowt⟩
+              ticks_zero := by simp
+              ticks_last := by simp
+              ticks_mono := fun i j hij => ?_ }⟩
+    have hij' : i.val < j.val := hij
+    have hi : i = 0 := Fin.ext (by have := j.isLt; show i.val = 0; omega)
+    have hj : j ≠ 0 := fun e => by rw [e] at hij'; exact absurd hij' (Nat.not_lt_zero _)
+    simp only [hi, hj, if_true, if_false]
+    exact lt_of_le_of_ne zero_le_nowI h
+
+noncomputable instance tickModel : TickModel := Classical.choice ticks_exist
+
+theorem ticks_mono_le {i j : Fin (tickCount + 1)} (h : i ≤ j) : (ticks i).val ≼ (ticks j).val := by
+  rcases h.lt_or_eq with hlt | heq
+  · exact (ticks_mono i j hlt).le
+  · exact heq ▸ le_refl _
+
+
+/-- `d` changes only at ticks:  its value is the same at `t1` and `t2` when no tick is in
+`(t1, t2]`.  So it changes at finitely many instants, and has its new value at the tick itself. -/
+def Discrete {α : Type} (d : TVal α) : Prop :=
+  ∀ t1 t2 : Time, t1.val ≼ t2.val →
+    (¬ ∃ i : Fin (tickCount + 1), (ticks i).val ∈ Set.Ioc t1.val t2.val) → d t1 = d t2
+
+theorem discrete_const {α : Type} (a : α) : Discrete (fun _ : Time => a) := fun _ _ _ _ => rfl
+
+/-- Whatever is read, at each instant, from discrete values is discrete. -/
+theorem Discrete.map {α β : Type} {d : TVal α} (hd : Discrete d) (f : α → β) :
+    Discrete (fun t => f (d t)) := fun t1 t2 h hno => congrArg f (hd t1 t2 h hno)
+theorem Discrete.map₂ {α β γ : Type} {d : TVal α} {e : TVal β} (hd : Discrete d) (he : Discrete e)
+    (f : α → β → γ) : Discrete (fun t => f (d t) (e t)) := fun t1 t2 h hno => by
+  simp only [hd t1 t2 h hno, he t1 t2 h hno]
+
+/-- A discrete value's constancy between ticks. -/
+theorem ticks_constant {α : Type} {d : TVal α} (hd : Discrete d) {t1 t2 : Time}
+    (h : t1.val ≼ t2.val)
+    (hno : ¬ ∃ i : Fin (tickCount + 1), (ticks i).val ∈ Set.Ioc t1.val t2.val) :
+    interpValAt d t1 = interpValAt d t2 := hd t1 t2 h hno
+
+/-- `t` is one of the finitely many shared ticks. -/
+def isTick (t : Time) : Prop := ∃ i : Fin (tickCount + 1), ticks i = t
+
+/-- Every instant `t`'s `d`-value matches the `d`-value at the *largest* shared
+tick `≤ t` (`t`'s "bucket anchor") -- `ticks 0 = 0` guarantees the candidate set is
+always nonempty, so `Finset.max'` gives a real witness, and `ticks_constant`
+(no tick strictly between the anchor and `t`, since the anchor is the *largest*
+one `≤ t`) gives the constancy. -/
+theorem ticks_bucket {α : Type} {d : TVal α} (hd : Discrete d) (t : Time) :
+    ∃ j : Fin (tickCount + 1), (ticks j).val ≼ t.val ∧ d t = d (ticks j) := by
+  classical
+  set S : Finset (Fin (tickCount + 1)) := Finset.univ.filter (fun i => (ticks i).val ≼ t.val)
+    with hSdef
+  have hSne : S.Nonempty :=
+    ⟨0, by simp only [hSdef, Finset.mem_filter, Finset.mem_univ, true_and, ticks_zero]
+           exact t.2.1⟩
+  refine ⟨S.max' hSne, (Finset.mem_filter.mp (S.max'_mem hSne)).2, ?_⟩
+  symm
+  apply ticks_constant hd (Finset.mem_filter.mp (S.max'_mem hSne)).2
+  rintro ⟨i, hi1, hi2⟩
+  have hiS : i ∈ S := by simp only [hSdef, Finset.mem_filter, Finset.mem_univ, true_and]; exact hi2
+  exact absurd (ticks_mono_le (S.le_max' i hiS)) (not_le.mpr hi1)
+
 /-- SFS.mm's implicit type for `A` in `exists`/`birth`/`death`/Allen's-relations: a
 temporal value whose extent, at each instant, is a set of `Item`s (empty = doesn't
 exist then). Reuses the real `TVal`/`interpValAt` machinery from the BLESS-logic
 section above rather than re-axiomatizing evaluation-at-an-instant. -/
-abbrev Occurrence := TVal (Set Item)
+structure Occurrence where
+  /-- its value, a set of items, at each instant -/
+  valueAt : TVal (Set Item)
+  /-- it changes only at ticks -/
+  discrete : Discrete valueAt
+
+instance : CoeFun Occurrence (fun _ => Time → Set Item) := ⟨Occurrence.valueAt⟩
+instance : Coe Occurrence (TVal (Set Item)) := ⟨Occurrence.valueAt⟩
+
+@[ext] theorem Occurrence.ext' {A B : Occurrence} (h : ∀ t, A t = B t) : A = B := by
+  cases A; cases B; congr; exact funext h
+
+/-- The occurrence with the same value at every instant. -/
+def Occurrence.const (s : Set Item) : Occurrence := ⟨fun _ => s, discrete_const s⟩
+
+/-- **The finite partition of time**, shared by every occurrence:  finitely many instants, from
+`start` to `now`, between which no occurrence's value changes.  An axiom until 2026-12-22. -/
+theorem finitePartition :
+    ∃ (n : ℕ) (breaks : Fin (n + 1) → Time),
+      breaks 0 = ⟨0, TIME_nonempty⟩ ∧ breaks (Fin.last n) = ⟨nowI, dl_nowt⟩ ∧
+      (∀ i j : Fin (n + 1), i < j → (breaks i).val ≺ (breaks j).val) ∧
+      ∀ (d : Occurrence) (t1 t2 : Time), t1.val ≼ t2.val →
+        (¬ ∃ i : Fin (n + 1), (breaks i).val ∈ Set.Ioc t1.val t2.val) → d t1 = d t2 :=
+  ⟨tickCount, ticks, ticks_zero, ticks_last, ticks_mono, fun d => d.discrete⟩
 
 /-! ### Mereology (SFS.mm lines 2726-2816) -/
 
@@ -1782,12 +1896,12 @@ assumption. An arbitrary subset of the dense continuum `Time` need not (e.g.
 originally needed a further, separately-axiomatized structural fact
 (`hasFirstInstant`, asserting -- falsely, in general, for a dense order -- that
 *every* satisfiable `Time → Prop` predicate has an attained least witness) that the
-`ℕ` case got for free from well-ordering. That axiom is retired (2026-08-26, same
-day, once `finitePartition` below was broadened to cover every `TVal α`): `birth`'s
-guard now goes through the real theorem `hasFirstTick`, which needs only
-`finitePartition`'s *finite shared-tick* structure, not `Time`'s own order --
-`#print axioms model` below shows `finitePartition` explicitly, alongside Lean's
-standard classical axioms. `death`, by contrast, needs no such extra fact at all:
+`ℕ` case got for free from well-ordering. That axiom is retired (2026-08-26):  `birth`'s
+guard goes through the theorem `hasFirstTick`, which needs only that an occurrence changes
+at ticks (`Occurrence.discrete`, 2026-12-22; between the two dates, the axiom
+`finitePartition` said so of every function of time). `timeof`'s formula need not change only
+at ticks, nor have a first instant (`seconds(t) > 3` has none), so its guard is that it has
+one. `death`, by contrast, needs no such extra fact at all:
 its guard is "self-certifying" (`death_exists`'s proof gets a witness handed to it
 directly whenever the presupposition holds, and `none` is always available when it
 doesn't), the same reasoning that already justified `endShot`'s `Option` redesign
@@ -1819,153 +1933,282 @@ class Lifetimes where
   `birthIff`: the `Option` codomain already *is* the guard. -/
   deathIff : ∀ {A : Occurrence} {t0 : Time},
     death A = some t0 ↔ existsAt A t0 ∧ ∀ t1 : Time, t1.val ∈ Set.Ioc t0.val nowI → ¬ existsAt A t1
-  /-- SFS.mm `df-bl.timeof`: primitive, "the first instant `φ` holds" -- exactly
+  /-- SFS.mm `df-bl.timeof`: primitive, "the first instant `φ` holds" -- nearly
   `birth`'s own shape (`existsAt A` replaced by `interpAt φ`), bundled into this
-  same class since it needs the same guard-and-prove treatment and the same
-  `hasFirstTick` theorem (below, built on `finitePartition`). -/
+  same class since it needs the same guard-and-prove treatment. -/
   timeof : TProp → Time
-  /-- SFS.mm `df-bl.timeof`'s characterizing property, guarded on `φ` holding
-  somewhere -- same reasoning as `birthIff`: unconditional would force even a
-  nowhere-true `φ` to have *some* first-true instant. -/
-  timeofIff : ∀ {φ : TProp} {t1 : Time}, (∃ s, interpAt φ s) →
+  /-- SFS.mm `df-bl.timeof`'s characterizing property, guarded on `φ` having a first instant
+  (2026-12-22) -- a formula over dense time may hold and have none.  A discrete one that holds
+  somewhere has one (`hasFirstTick`). -/
+  timeofIff : ∀ {φ : TProp} {t1 : Time}, (∃ s, IsLeast {t : Time | interpAt φ t} s) →
     (timeof φ = t1 ↔ interpAt φ t1 ∧ ∀ t : Time, t.val ∈ Set.Ico (0 : Instant) t1.val → ¬ interpAt φ t)
 
 export Lifetimes (birth death birthIff deathIff timeof timeofIff)
 
-/-- Every `TVal α`'s raw value only ever changes at finitely many *shared*
-instants -- a single "event calendar," not a per-value one (2026-08-26, at direct
-request; broadened the same day from an earlier `Occurrence`-only form once
-`birth_exists`/`timeof_exists` below were rebuilt on top of it, retiring the
-separate `hasFirstInstant` axiom they used to need). Stated without reference to
-"pieces" to sidestep any `Ico`/`Icc` boundary bookkeeping: if there is no shared
-tick strictly inside `(t1,t2]`, `d`'s value cannot have changed between `t1` and
-`t2`. This is a genuine new modeling commitment, not derivable from anything else
-in this file -- physically, it says the system has a shared discrete event
-structure, matching how `Occurrence`'s `Set Item`-valued (not continuously
-varying) values are already modeled; broadening it to arbitrary `TVal α` (rather
-than leaving it `Occurrence`-specific) says the same thing about *every*
-time-varying quantity, `TProp`-valued ones (`interpAt`/`timeof`) included, not
-just `Set Item`-valued ones. It is what fixes `next`'s permanent vacuity and
-`changed`'s own gap (see `changed`'s doc comment far below), and (since 2026-08-26)
-what `birth`/`timeof` are built on too -- *not* hyperreals, which cannot help
-here: two distinct `Time` values are both *standard* reals, so neither "nothing
-between" nor "infinitesimally close" can ever hold for them, transfer principle or
-not (a dead end reached and rejected before this axiom was proposed); and a
-general `Time → Prop` predicate still has no well-ordering to exploit on its own
-(`{t | 0 < t.val}` has an infimum but no attained minimum) -- it's specifically
-the *finiteness* of the shared tick structure, not `Time`'s own order, that makes
-`hasFirstTick` below a real theorem. -/
-axiom finitePartition :
-    ∃ (n : ℕ) (breaks : Fin (n + 1) → Time),
-      breaks 0 = ⟨0, TIME_nonempty⟩ ∧ breaks (Fin.last n) = ⟨nowI, dl_nowt⟩ ∧
-      (∀ i j : Fin (n + 1), i < j → (breaks i).val ≺ (breaks j).val) ∧
-      ∀ {α : Type} (d : TVal α) (t1 t2 : Time), t1.val ≼ t2.val →
-        (¬ ∃ i : Fin (n + 1), (breaks i).val ∈ Set.Ioc t1.val t2.val) →
-        interpValAt d t1 = interpValAt d t2
+/-! ### Discrete values over dense time -/
 
-/-- The chosen number of shared ticks, extracted from `finitePartition` once via
-`Classical.choose` -- every downstream definition (`next`, `changed`) is stated
-against this one fixed choice, not a fresh existential each time. -/
-noncomputable def tickCount : ℕ := finitePartition.choose
+/-- A discrete value takes finitely many values. -/
+theorem Discrete.finite_range {α : Type} {d : TVal α} (hd : Discrete d) : (Set.range d).Finite :=
+  (Set.finite_range (fun i => d (ticks i))).subset (by
+    rintro _ ⟨t, rfl⟩; obtain ⟨j, -, hj⟩ := ticks_bucket hd t; exact ⟨j, hj.symm⟩)
 
-/-- The chosen shared tick instants themselves. -/
-noncomputable def ticks : Fin (tickCount + 1) → Time := finitePartition.choose_spec.choose
+/-- `B`, with `w`, holds from a first instant on, at any real time it holds arbitrarily soon after:
+if `B` holds at real times arbitrarily soon after `s`, it holds at `s`, with the `w` it has from
+then on for a while. -/
+def FromRight (B : Time → Prop) (w : Time → ℝ) : Prop :=
+  ∀ s : ℝ, 0 ≤ s → (∀ ε > 0, ∃ x, s < seconds x ∧ seconds x < s + ε ∧ B x) →
+    ∃ x, seconds x = s ∧ B x ∧
+      ∃ ε > 0, ∀ y, s < seconds y → seconds y < s + ε → w y = w x
 
-theorem ticks_zero : ticks 0 = ⟨0, TIME_nonempty⟩ := finitePartition.choose_spec.choose_spec.1
-theorem ticks_last : ticks (Fin.last tickCount) = ⟨nowI, dl_nowt⟩ :=
-  finitePartition.choose_spec.choose_spec.2.1
-theorem ticks_mono : ∀ i j : Fin (tickCount + 1), i < j → (ticks i).val ≺ (ticks j).val :=
-  finitePartition.choose_spec.choose_spec.2.2.1
+/-- Finitely many seconds:  nothing holds arbitrarily soon after. -/
+theorem fromRight_of_finite {B : Time → Prop} (w : Time → ℝ) (h : (seconds '' {x | B x}).Finite) :
+    FromRight B w := by
+  intro s _ hs
+  exfalso
+  have hF : ((seconds '' {x | B x}) ∩ Set.Ioi s).Finite := h.inter_of_left _
+  obtain ⟨x0, h0, -, hB0⟩ := hs 1 one_pos
+  obtain ⟨m, ⟨-, hm⟩, hmin⟩ := hF.exists_minimalFor id _ ⟨_, ⟨x0, hB0, rfl⟩, h0⟩
+  obtain ⟨x, h1, h2, hB⟩ := hs (m - s) (sub_pos.mpr hm)
+  have h3 : seconds x < m := by linarith
+  exact absurd (hmin ⟨⟨x, hB, rfl⟩, h1⟩ h3.le) (not_le.mpr h3)
 
-theorem ticks_mono_le {i j : Fin (tickCount + 1)} (h : i ≤ j) : (ticks i).val ≼ (ticks j).val := by
-  rcases h.lt_or_eq with hlt | heq
-  · exact (ticks_mono i j hlt).le
-  · exact heq ▸ le_refl _
-
-/-- The real content of `finitePartition`, restated against `ticks`: no change in
-`d`'s value between `t1` and `t2` unless a shared tick falls strictly inside
-`(t1,t2]`. -/
-theorem ticks_constant {α : Type} (d : TVal α) {t1 t2 : Time} (h : t1.val ≼ t2.val)
-    (hno : ¬ ∃ i : Fin (tickCount + 1), (ticks i).val ∈ Set.Ioc t1.val t2.val) :
-    interpValAt d t1 = interpValAt d t2 :=
-  finitePartition.choose_spec.choose_spec.2.2.2 d t1 t2 h hno
-
-/-- `t` is one of the finitely many shared ticks. -/
-def isTick (t : Time) : Prop := ∃ i : Fin (tickCount + 1), ticks i = t
-
-/-- Every instant `t`'s `d`-value matches the `d`-value at the *largest* shared
-tick `≤ t` (`t`'s "bucket anchor") -- `ticks 0 = 0` guarantees the candidate set is
-always nonempty, so `Finset.max'` gives a real witness, and `ticks_constant`
-(no tick strictly between the anchor and `t`, since the anchor is the *largest*
-one `≤ t`) gives the constancy. -/
-theorem ticks_bucket {α : Type} (d : TVal α) (t : Time) :
-    ∃ j : Fin (tickCount + 1), (ticks j).val ≼ t.val ∧ d t = d (ticks j) := by
+theorem fromRight_of_discrete {B : Time → Prop} {w : Time → ℝ} (hB : Discrete B)
+    (hw : Discrete w) : FromRight B w := by
   classical
-  set S : Finset (Fin (tickCount + 1)) := Finset.univ.filter (fun i => (ticks i).val ≼ t.val)
-    with hSdef
-  have hSne : S.Nonempty :=
-    ⟨0, by simp only [hSdef, Finset.mem_filter, Finset.mem_univ, true_and, ticks_zero]
-           exact t.2.1⟩
-  refine ⟨S.max' hSne, (Finset.mem_filter.mp (S.max'_mem hSne)).2, ?_⟩
-  symm
-  apply ticks_constant d (Finset.mem_filter.mp (S.max'_mem hSne)).2
-  rintro ⟨i, hi1, hi2⟩
-  have hiS : i ∈ S := by simp only [hSdef, Finset.mem_filter, Finset.mem_univ, true_and]; exact hi2
-  exact absurd (ticks_mono_le (S.le_max' i hiS)) (not_le.mpr hi1)
-
-/-- Every instant is a shared tick (2026-12-09):  `ticks_bucket` for the identity, the `TVal Time`
-whose value at `t` is `t` itself, which `finitePartition` makes constant between ticks too. -/
-theorem isTick_of (t : Time) : isTick t := by
-  obtain ⟨j, -, hj⟩ := ticks_bucket (fun u : Time => u) t
-  exact ⟨j, hj.symm⟩
-
-/-- `Time` is finite (2026-12-09):  its instants are the `tickCount + 1` ticks (`isTick_of`). -/
-instance : Finite Time := Finite.of_surjective ticks isTick_of
-
-/-- Strictly earlier in seconds is well-founded (2026-12-09), `Time` being finite. -/
-theorem wellFounded_seconds_lt : WellFounded (fun t u : Time => seconds t < seconds u) := by
-  have : IsTrans Time (fun t u : Time => seconds t < seconds u) := ⟨fun _ _ _ => lt_trans⟩
-  have : Std.Irrefl (fun t u : Time => seconds t < seconds u) := ⟨fun _ => lt_irrefl _⟩
-  exact Finite.wellFounded_of_trans_of_irrefl _
-
-/-- A predicate defined at each instant from its values at instants strictly earlier in seconds
--- a recursive labelled assertion such as the Open PCA Pump's `PATIENT_REQUEST_NOT_TOO_SOON`,
-which `PO.lean`'s theorems take with its defining equation `R x ↔ F R x` as a hypothesis
-(`PO.Recursive`) -- is well defined (2026-12-09):  the equation has exactly one solution, by
-well-founded recursion on seconds (`wellFounded_seconds_lt`). -/
-theorem existsUnique_seconds_rec (F : (Time → Prop) → Time → Prop)
-    (hF : ∀ (R R' : Time → Prop) (x : Time), (∀ t, seconds t < seconds x → (R t ↔ R' t)) →
-      (F R x ↔ F R' x)) :
-    ∃! R : Time → Prop, ∀ x, R x ↔ F R x := by
-  classical
-  have hwf := wellFounded_seconds_lt
-  let G : ∀ x : Time, (∀ t : Time, seconds t < seconds x → Prop) → Prop :=
-    fun x rec => F (fun t => if h : seconds t < seconds x then rec t h else False) x
-  have hR : ∀ x, hwf.fix G x ↔ F (hwf.fix G) x := by
+  intro s hs0 hs
+  -- some tick's interval has instants of `B` arbitrarily soon after `s`
+  have hP : ∀ x : Time, ∃ j : Fin (tickCount + 1), (ticks j).val ≼ x.val ∧
+      (∀ i, (ticks i).val ≼ x.val → (ticks i).val ≼ (ticks j).val) := by
     intro x
-    rw [hwf.fix_eq G x]
-    exact hF _ _ x fun t ht => by simp [ht]
-  refine ⟨hwf.fix G, hR, fun R' hR' => ?_⟩
-  funext x
-  apply propext
-  induction x using hwf.induction with
-  | h x ih => exact (hR' x).trans ((hF _ _ x fun t ht => ih t ht).trans (hR x).symm)
+    let F : Finset (Fin (tickCount + 1)) := Finset.univ.filter fun i => (ticks i).val ≼ x.val
+    have hF : F.Nonempty := ⟨0, by
+      simp only [F, Finset.mem_filter, Finset.mem_univ, true_and, ticks_zero]; exact x.2.1⟩
+    refine ⟨F.max' hF, (Finset.mem_filter.mp (F.max'_mem hF)).2, fun i hi => ?_⟩
+    exact ticks_mono_le (F.le_max' i (Finset.mem_filter.mpr ⟨Finset.mem_univ _, hi⟩))
+  choose j hj1 hj2 using hP
+  -- `(s, K)` for the microstep `K` past every tick at `s`
+  obtain ⟨x1, hx1, -, hBx1⟩ := hs 1 one_pos
+  obtain ⟨K, hK⟩ : ∃ K : ℕ, ∀ i : Fin (tickCount + 1), microstep (ticks i) ≤ K :=
+    ⟨Finset.univ.sup fun i => microstep (ticks i), fun i =>
+      Finset.le_sup (f := fun i => microstep (ticks i)) (Finset.mem_univ i)⟩
+  have hlt : ∀ x : Time, s < seconds x → toLex (s, K) < x.val := fun x hx =>
+    Prod.Lex.lt_iff.mpr (Or.inl hx)
+  let z : Time := ⟨toLex (s, K), ⟨toLex_le_toLex.mpr (hs0.lt_or_eq.imp id fun h => ⟨h, Nat.zero_le _⟩),
+    (hlt x1 hx1).le.trans x1.2.2⟩⟩
+  -- no tick soon after `s`
+  obtain ⟨δ, hδ, hnt⟩ : ∃ δ > 0, ∀ i : Fin (tickCount + 1), ¬ (s < seconds (ticks i) ∧
+      seconds (ticks i) < s + δ) := by
+    let F : Finset (Fin (tickCount + 1)) := Finset.univ.filter fun i => s < seconds (ticks i)
+    by_cases hF : F.Nonempty
+    · obtain ⟨m, hm, hmin⟩ := F.exists_min_image (fun i => seconds (ticks i)) hF
+      refine ⟨seconds (ticks m) - s, sub_pos.mpr (Finset.mem_filter.mp hm).2, fun i hi => ?_⟩
+      have := hmin i (Finset.mem_filter.mpr ⟨Finset.mem_univ _, hi.1⟩)
+      linarith [hi.2]
+    · exact ⟨1, one_pos, fun i hi => hF ⟨i, Finset.mem_filter.mpr ⟨Finset.mem_univ _, hi.1⟩⟩⟩
+  have hc : ∀ y : Time, s < seconds y → seconds y < s + δ →
+      ¬ ∃ i : Fin (tickCount + 1), (ticks i).val ∈ Set.Ioc z.val y.val := by
+    rintro y - hy2 ⟨i, hi1, hi2⟩
+    have h2 : seconds (ticks i) ≤ seconds y := seconds_le_of_le hi2
+    refine hnt i ⟨?_, by linarith⟩
+    rcases Prod.Lex.lt_iff.mp (show toLex (s, K) < toLex (seconds (ticks i), microstep (ticks i)) from hi1) with h | h
+    · exact h
+    · exact absurd h.2 (not_lt.mpr (hK i))
+  refine ⟨z, rfl, ?_, ?_⟩
+  · obtain ⟨y, h1, h2, h3⟩ := hs δ hδ
+    exact (hB z y (hlt y h1).le (hc y h1 h2)).symm ▸ h3
+  · exact ⟨δ, hδ, fun y h1 h2 => (hw z y (hlt y h1).le (hc y h1 h2)).symm⟩
 
-/-- Any `TVal α`-anchored predicate that's satisfiable somewhere has a *first*
+/-! ### A recursion on an earlier window, over dense time -/
+
+section WindowRec
+variable (B : Time → Prop) (w : Time → ℝ)
+
+/-- `R` solves the recursion at the instants before `s` seconds:  `R x` when `B x` and `R` held at
+no instant in the `w x` seconds before `x`. -/
+def SolvesBefore (s : ℝ) (R : Time → Prop) : Prop :=
+  ∀ x, seconds x < s →
+    (R x ↔ (B x ∧ ¬ ∃ t : Time, seconds x - w x < seconds t ∧ seconds t < seconds x ∧ R t))
+
+/-- `x` is a candidate from `s` on:  `B x`, and `R` held at no instant before `s` in its window. -/
+def Candidate (s : ℝ) (R : Time → Prop) (x : Time) : Prop :=
+  B x ∧ ¬ ∃ t : Time, seconds x - w x < seconds t ∧ seconds t < s ∧ R t
+
+/-- `R` before `s`, and from there, for `δ`:  the first candidates, and those with no window. -/
+def extend (δ s : ℝ) (R : Time → Prop) (x : Time) : Prop :=
+  (seconds x < s ∧ R x) ∨ (s ≤ seconds x ∧ Candidate B w s R x ∧
+    (w x ≤ 0 ∨ ∀ y, s ≤ seconds y → seconds y < s + δ → Candidate B w s R y → seconds x ≤ seconds y))
+
+variable {B w} {δ s : ℝ}
+
+/-- The candidates in `[s, s + δ)` have a first real time. -/
+theorem candidate_first (hB : FromRight B w) (hs0 : 0 ≤ s) (R : Time → Prop) {x : Time}
+    (h1 : s ≤ seconds x) (h2 : seconds x < s + δ) (h3 : Candidate B w s R x) :
+    ∃ c, s ≤ seconds c ∧ seconds c < s + δ ∧ Candidate B w s R c ∧
+      ∀ y, s ≤ seconds y → seconds y < s + δ → Candidate B w s R y → seconds c ≤ seconds y := by
+  let N : Set Time := {x | s ≤ seconds x ∧ seconds x < s + δ ∧ Candidate B w s R x}
+  have hN : N.Nonempty := ⟨x, h1, h2, h3⟩
+  have hbdd : BddBelow (seconds '' N) := ⟨s, by rintro _ ⟨y, hy, rfl⟩; exact hy.1⟩
+  obtain ⟨I, hI⟩ : ∃ I, I = sInf (seconds '' N) := ⟨_, rfl⟩
+  have hsI : s ≤ I := hI ▸ le_csInf (hN.image _) (by rintro _ ⟨y, hy, rfl⟩; exact hy.1)
+  have hIle : ∀ y ∈ N, I ≤ seconds y := fun y hy => hI ▸ csInf_le hbdd ⟨y, hy, rfl⟩
+  by_cases hat : ∃ c ∈ N, seconds c = I
+  · obtain ⟨c, hc, hcI⟩ := hat
+    exact ⟨c, hc.1, hc.2.1, hc.2.2, fun y a b d => hcI ▸ hIle y ⟨a, b, d⟩⟩
+  · exfalso
+    have hnear : ∀ ε > 0, ∃ y ∈ N, I < seconds y ∧ seconds y < I + ε := by
+      intro ε hε
+      obtain ⟨_, ⟨y, hy, rfl⟩, hlt⟩ := exists_lt_of_csInf_lt (hN.image seconds)
+        (show sInf (seconds '' N) < I + ε by rw [← hI]; linarith)
+      exact ⟨y, hy, lt_of_le_of_ne (hIle y hy) fun e => hat ⟨y, hy, e.symm⟩, hlt⟩
+    obtain ⟨z, hz, hBz, ε, hε, hwz⟩ := hB I (hs0.trans hsI) fun ε hε => by
+      obtain ⟨y, hy, a, b⟩ := hnear ε hε
+      exact ⟨y, a, b, hy.2.2.1⟩
+    refine hat ⟨z, ⟨hz ▸ hsI, ?_, hBz, ?_⟩, hz⟩
+    · obtain ⟨y, hy, a, -⟩ := hnear 1 one_pos
+      rw [hz]; exact a.trans hy.2.1
+    · rintro ⟨t, ht1, ht2, hRt⟩
+      rw [hz] at ht1
+      obtain ⟨y, hy, a, b⟩ := hnear (min ε (seconds t - (I - w z))) (lt_min hε (by linarith))
+      have b1 : seconds y < I + ε := b.trans_le (by linarith [min_le_left ε (seconds t - (I - w z))])
+      have b2 := min_le_right ε (seconds t - (I - w z))
+      exact hy.2.2.2 ⟨t, by rw [hwz y a b1]; linarith, ht2, hRt⟩
+
+theorem extend_solves (hB : FromRight B w) (hδw : ∀ x, 0 < w x → δ ≤ w x) (hs0 : 0 ≤ s)
+    {R : Time → Prop} (hR : SolvesBefore B w s R) :
+    SolvesBefore B w (s + δ) (extend B w δ s R) := by
+  intro x hx
+  have hlow : ∀ t, seconds t < s → (extend B w δ s R t ↔ R t) := fun t ht =>
+    ⟨fun h => h.elim And.right fun h => absurd ht (not_lt.mpr h.1), fun h => Or.inl ⟨ht, h⟩⟩
+  rcases lt_or_ge (seconds x) s with hxs | hxs
+  · rw [hlow x hxs, hR x hxs]
+    refine and_congr_right fun _ => not_congr (exists_congr fun t => and_congr_right fun _ =>
+      and_congr_right fun ht => (hlow t (ht.trans hxs)).symm)
+  rcases le_or_gt (w x) 0 with hw0 | hw0
+  · have hno : ∀ t : Time, seconds x - w x < seconds t → ¬ seconds t < seconds x := fun t a b => by
+      linarith
+    constructor
+    · rintro (h | h)
+      · exact absurd h.1 (not_lt.mpr hxs)
+      · exact ⟨h.2.1.1, fun ⟨t, a, b, _⟩ => hno t a b⟩
+    · exact fun h => Or.inr ⟨hxs, ⟨h.1, fun ⟨t, a, b, _⟩ => hno t a (b.trans_le hxs)⟩, Or.inl hw0⟩
+  · have hwδ := hδw x hw0
+    constructor
+    · rintro (h | ⟨-, hC, hm⟩)
+      · exact absurd h.1 (not_lt.mpr hxs)
+      · have hm := hm.resolve_left (not_le.mpr hw0)
+        refine ⟨hC.1, ?_⟩
+        rintro ⟨t, a, b, ht⟩
+        rcases ht with ht | ht
+        · exact hC.2 ⟨t, a, ht.1, ht.2⟩
+        · exact absurd (hm t ht.1 (b.trans hx) ht.2.1) (not_le.mpr b)
+    · rintro ⟨hBx, hno⟩
+      have hC : Candidate B w s R x :=
+        ⟨hBx, fun ⟨t, a, b, ht⟩ => hno ⟨t, a, b.trans_le hxs, Or.inl ⟨b, ht⟩⟩⟩
+      obtain ⟨c, c1, c2, c3, c4⟩ := candidate_first hB hs0 R hxs hx hC
+      refine Or.inr ⟨hxs, hC, Or.inr fun y a b d => ?_⟩
+      refine le_trans ?_ (c4 y a b d)
+      by_contra hlt
+      exact hno ⟨c, by linarith, not_le.mp hlt, Or.inr ⟨c1, c3, Or.inr c4⟩⟩
+
+theorem solves_eq_extend (hB : FromRight B w) (hδw : ∀ x, 0 < w x → δ ≤ w x) (hs0 : 0 ≤ s)
+    {R : Time → Prop} (hR : SolvesBefore B w (s + δ) R) {x : Time} (hx : seconds x < s + δ) :
+    R x ↔ extend B w δ s R x := by
+  rcases lt_or_ge (seconds x) s with hxs | hxs
+  · exact ⟨fun h => Or.inl ⟨hxs, h⟩, fun h => h.elim And.right fun h => absurd hxs (not_lt.mpr h.1)⟩
+  have hcand : ∀ y, s ≤ seconds y → seconds y < s + δ → R y → Candidate B w s R y := by
+    intro y a b hy
+    obtain ⟨h1, h2⟩ := (hR y b).mp hy
+    exact ⟨h1, fun ⟨t, c, d, e⟩ => h2 ⟨t, c, d.trans_le a, e⟩⟩
+  -- a candidate not after another is in `R`
+  have hin : ∀ y, s ≤ seconds y → seconds y < s + δ → Candidate B w s R y →
+      (∀ z, s ≤ seconds z → seconds z < s + δ → Candidate B w s R z → seconds y ≤ seconds z) →
+        R y := by
+    intro y a b hC hm
+    refine (hR y b).mpr ⟨hC.1, ?_⟩
+    rintro ⟨t, c, d, e⟩
+    rcases lt_or_ge (seconds t) s with ht | ht
+    · exact hC.2 ⟨t, c, ht, e⟩
+    · exact absurd (hm t ht (d.trans b) (hcand t ht (d.trans b) e)) (not_le.mpr d)
+  constructor
+  · intro h
+    have hC := hcand x hxs hx h
+    refine Or.inr ⟨hxs, hC, ?_⟩
+    rcases le_or_gt (w x) 0 with hw0 | hw0
+    · exact Or.inl hw0
+    refine Or.inr fun y a b d => ?_
+    obtain ⟨c, c1, c2, c3, c4⟩ := candidate_first hB hs0 R hxs hx hC
+    refine le_trans ?_ (c4 y a b d)
+    by_contra hlt
+    have hwδ := hδw x hw0
+    exact ((hR x hx).mp h).2 ⟨c, by linarith, not_le.mp hlt, hin c c1 c2 c3 c4⟩
+  · rintro (h | ⟨-, hC, hm | hm⟩)
+    · exact absurd h.1 (not_lt.mpr hxs)
+    · exact (hR x hx).mpr ⟨hC.1, fun ⟨t, a, b, _⟩ => by linarith⟩
+    · exact hin x hxs hx hC hm
+
+/-- **A recursion on an earlier window has exactly one solution**, over dense time:  `R x` when
+`B x` and `R` held at no instant in the `w x` seconds before `x`.  The windows' lengths are
+finitely many (`w` is a feature's value, or constant), and `B` holds from a first instant
+(`FromRight`:  so a discrete `B`, or a port's events).  Without the second there may be none:  were
+`B` true at exactly the instants after `s`, no first one could be accepted, nor could none. -/
+theorem existsUnique_window_rec (hw : (Set.range w).Finite) (hB : FromRight B w) :
+    ∃! R : Time → Prop, ∀ x, R x ↔
+      (B x ∧ ¬ ∃ t : Time, seconds x - w x < seconds t ∧ seconds t < seconds x ∧ R t) := by
+  obtain ⟨δ, hδ, hδw⟩ : ∃ δ > 0, ∀ x, 0 < w x → δ ≤ w x := by
+    by_cases hF : (Set.range w ∩ Set.Ioi 0).Nonempty
+    · obtain ⟨m, ⟨-, hm⟩, hmin⟩ := (hw.inter_of_left _).exists_minimalFor id _ hF
+      refine ⟨m, hm, fun x hx => ?_⟩
+      by_contra hlt
+      exact hlt (hmin ⟨⟨x, rfl⟩, hx⟩ (not_le.mp hlt).le)
+    · exact ⟨1, one_pos, fun x hx => absurd ⟨_, ⟨x, rfl⟩, hx⟩ hF⟩
+  have main : ∀ n : ℕ, (∃ R, SolvesBefore B w (n * δ) R) ∧
+      ∀ R R', SolvesBefore B w (n * δ) R → SolvesBefore B w (n * δ) R' →
+        ∀ x, seconds x < n * δ → (R x ↔ R' x) := by
+    intro n
+    induction n with
+    | zero =>
+      have h0 : ∀ x : Time, ¬ seconds x < ((0 : ℕ) : ℝ) * δ := fun x h => by
+        rw [Nat.cast_zero, zero_mul] at h; exact absurd h (not_lt.mpr (seconds_nonneg x))
+      exact ⟨⟨fun _ => False, fun x hx => absurd hx (h0 x)⟩, fun _ _ _ _ x hx => absurd hx (h0 x)⟩
+    | succ n ih =>
+      have hs0 : 0 ≤ (n : ℝ) * δ := by positivity
+      have he : ((n + 1 : ℕ) : ℝ) * δ = n * δ + δ := by push_cast; ring
+      rw [he]
+      obtain ⟨⟨R, hR⟩, huniq⟩ := ih
+      refine ⟨⟨_, extend_solves hB hδw hs0 hR⟩, fun R1 R2 h1 h2 x hx => ?_⟩
+      have hlow : ∀ y, seconds y < n * δ → (R1 y ↔ R2 y) := huniq R1 R2
+        (fun y hy => h1 y (by linarith)) (fun y hy => h2 y (by linarith))
+      have hC : ∀ y, Candidate B w (n * δ) R1 y ↔ Candidate B w (n * δ) R2 y := fun y =>
+        and_congr_right fun _ => not_congr (exists_congr fun t => and_congr_right fun _ =>
+          and_congr_right fun ht => hlow t ht)
+      rw [solves_eq_extend hB hδw hs0 h1 hx, solves_eq_extend hB hδw hs0 h2 hx]
+      unfold extend
+      simp only [hC]
+      exact or_congr_left (and_congr_right fun h => hlow x h)
+  obtain ⟨n, hn⟩ := exists_nat_gt (now / δ)
+  have hall : ∀ x : Time, seconds x < n * δ := fun x =>
+    (seconds_le_now x).trans_lt ((div_lt_iff₀ hδ).mp hn)
+  obtain ⟨⟨R, hR⟩, huniq⟩ := main n
+  exact ⟨R, fun x => hR x (hall x), fun R' hR' => funext fun x => propext
+    (huniq R' R (fun y _ => hR' y) hR x (hall x))⟩
+
+end WindowRec
+
+/-- Any predicate of a discrete value that's satisfiable somewhere has a *first*
 instant where it holds, and that instant is always one of the finitely many
 shared ticks -- unlike the retired `hasFirstInstant`, this is a real theorem, not
 an axiom: `Time`'s dense order gives no well-ordering on its own, but
-`finitePartition` means `P (d ·)` can only ever change value at a tick
+`Discrete d` means `P (d ·)` can only ever change value at a tick
 (`ticks_bucket`), so a finite search over `Fin (tickCount + 1)` (`Finset.min'`)
-suffices. Stated generically (not fixed to `existsAt A`) so it serves both `birth`
-(`d := A`, `P := (· ≠ ∅)`) and `timeof` below (`d := φ`, `P := id`) without a
-near-duplicate theorem for each. -/
-theorem hasFirstTick {α : Type} (d : TVal α) (P : α → Prop) (h : ∃ s : Time, P (d s)) :
+suffices. Stated generically (not fixed to `existsAt A`):  `birth` below takes
+`d := A`, `P := (· ≠ ∅)`. -/
+theorem hasFirstTick {α : Type} {d : TVal α} (hd : Discrete d) (P : α → Prop)
+    (h : ∃ s : Time, P (d s)) :
     ∃ τ, IsLeast {t : Time | P (d t)} τ := by
   classical
   have htick : ∃ i : Fin (tickCount + 1), P (d (ticks i)) := by
     obtain ⟨s, hs⟩ := h
-    obtain ⟨j, _, hj⟩ := ticks_bucket d s
+    obtain ⟨j, _, hj⟩ := ticks_bucket hd s
     exact ⟨j, hj ▸ hs⟩
   set T : Finset (Fin (tickCount + 1)) := Finset.univ.filter (fun i => P (d (ticks i)))
     with hTdef
@@ -1978,7 +2221,7 @@ theorem hasFirstTick {α : Type} (d : TVal α) (P : α → Prop) (h : ∃ s : Ti
   rintro t (ht : P (d t))
   by_contra hlt
   have hlt' : t.val ≺ (ticks i0).val := not_le.mp hlt
-  obtain ⟨j, hjle, hjeq⟩ := ticks_bucket d t
+  obtain ⟨j, hjle, hjeq⟩ := ticks_bucket hd t
   have hjP : P (d (ticks j)) := hjeq ▸ ht
   have hjT : j ∈ T := by simp only [hTdef, Finset.mem_filter, Finset.mem_univ, true_and]; exact hjP
   exact absurd (ticks_mono_le (T.min'_le j hjT) |>.trans hjle) (not_le.mpr hlt')
@@ -1998,7 +2241,7 @@ preceding tick's. Restricted to ticks rather than an open-ended existential over
 `Time`: `ticks_bucket` above already shows every instant's value matches its
 largest-tick-below anchor, so a genuine change can only ever be *at* a tick,
 never strictly between two of them -- matching the book's own disclosure that a
-`Lean` counterpart of `df-change` can be proved finite from `finitePartition`
+`Lean` counterpart of `df-change` can be proved finite from `ticks`
 rather than assumed so. -/
 def changeSet {α : Type} (d : TVal α) : Set Time :=
   {τ : Time | ∃ i : Fin (tickCount + 1), ticks i = τ ∧
@@ -2017,8 +2260,7 @@ theorem changeSet_iff {α : Type} (d : TVal α) (i : Fin (tickCount + 1)) (h : 0
     exact ⟨i, rfl, h, hne⟩
 
 /-- `df-change`'s finiteness claim, proved rather than assumed: `changeSet d` is a
-subset of the finitely many shared ticks (`finitePartition`'s own `breaks`, via
-`ticks`), hence finite. -/
+subset of the finitely many shared `ticks`, hence finite. -/
 theorem changeSet_subset_ticks {α : Type} (d : TVal α) : changeSet d ⊆ Set.range ticks := by
   rintro τ ⟨i, hi, -, -⟩
   exact ⟨i, hi⟩
@@ -2041,7 +2283,7 @@ instants, sharper than `ticks_constant` (which needs no tick at all in range, no
 just no *changing* tick: a "wasted" tick with no real jump is allowed inside).
 Proved by chaining `changeSet_step` index-by-index from `t1`'s bucket anchor up
 to `t2`'s. -/
-theorem changeSet_constant {α : Type} (d : TVal α) {t1 t2 : Time} (h : t1.val ≼ t2.val)
+theorem changeSet_constant {α : Type} {d : TVal α} (hd : Discrete d) {t1 t2 : Time} (h : t1.val ≼ t2.val)
     (hno : ¬ ∃ τ ∈ changeSet d, τ.val ∈ Set.Ioc t1.val t2.val) :
     interpValAt d t1 = interpValAt d t2 := by
   classical
@@ -2062,13 +2304,13 @@ theorem changeSet_constant {α : Type} (d : TVal α) {t1 t2 : Time} (h : t1.val 
   have hj1le : (ticks j1).val ≼ t1.val := (Finset.mem_filter.mp hj1mem).2
   have hj2le : (ticks j2).val ≼ t2.val := (Finset.mem_filter.mp hj2mem).2
   have hd1 : interpValAt d t1 = interpValAt d (ticks j1) := by
-    symm; apply ticks_constant d hj1le
+    symm; apply ticks_constant hd hj1le
     rintro ⟨i, hi1, hi2⟩
     have hiS1 : i ∈ S1 := by
       simp only [hS1def, Finset.mem_filter, Finset.mem_univ, true_and]; exact hi2
     exact absurd (ticks_mono_le (S1.le_max' i hiS1)) (not_le.mpr hi1)
   have hd2 : interpValAt d t2 = interpValAt d (ticks j2) := by
-    symm; apply ticks_constant d hj2le
+    symm; apply ticks_constant hd hj2le
     rintro ⟨i, hi1, hi2⟩
     have hiS2 : i ∈ S2 := by
       simp only [hS2def, Finset.mem_filter, Finset.mem_univ, true_and]; exact hi2
@@ -2131,20 +2373,19 @@ theorem birth_exists (A : Occurrence) :
     ∃ t0 : Time, (∃ s, existsAt A s) →
       (existsAt A t0 ∧ ∀ t1 : Time, t1.val ∈ Set.Ico (0 : Instant) t0.val → ¬ existsAt A t1) := by
   by_cases h : ∃ s, existsAt A s
-  · obtain ⟨τ, hτmem, hτlb⟩ := hasFirstTick A (· ≠ ∅) h
+  · obtain ⟨τ, hτmem, hτlb⟩ := hasFirstTick A.discrete (· ≠ ∅) h
     refine ⟨τ, fun _ => ⟨hτmem, fun t1 ht1 hex1 => ?_⟩⟩
     exact absurd (hτlb hex1) (not_le.mpr ht1.2)
   · exact ⟨⟨nowI, dl_nowt⟩, fun hex => absurd hex h⟩
 
-/-- SFS.mm `df-bl.timeof`'s own guarded existence, exactly `birth_exists`'s
-argument with `existsAt A` replaced by `interpAt φ` -- the same structural shape
-(`timeofIff` is `birthIff` with `interpAt φ` in place of `existsAt A`), so the same
-proof, via the same generic `hasFirstTick`, carries over unchanged. -/
+/-- SFS.mm `df-bl.timeof`'s own guarded existence, `birth_exists`'s argument with
+`existsAt A` replaced by `interpAt φ`; the first instant is the guard's, since a formula
+need not change only at ticks. -/
 theorem timeof_exists (φ : TProp) :
-    ∃ t1 : Time, (∃ s, interpAt φ s) →
+    ∃ t1 : Time, (∃ s, IsLeast {t : Time | interpAt φ t} s) →
       (interpAt φ t1 ∧ ∀ t : Time, t.val ∈ Set.Ico (0 : Instant) t1.val → ¬ interpAt φ t) := by
-  by_cases h : ∃ s, interpAt φ s
-  · obtain ⟨τ, hτmem, hτlb⟩ := hasFirstTick φ id h
+  by_cases h : ∃ s, IsLeast {t : Time | interpAt φ t} s
+  · obtain ⟨τ, hτmem, hτlb⟩ := h
     refine ⟨τ, fun _ => ⟨hτmem, fun t ht hφt => ?_⟩⟩
     exact absurd (hτlb hφt) (not_le.mpr ht.2)
   · exact ⟨⟨nowI, dl_nowt⟩, fun hφ => absurd hφ h⟩
@@ -2219,12 +2460,10 @@ noncomputable instance model : Lifetimes where
       exact Subtype.ext (le_antisymm (not_lt.mp h1) (not_lt.mp h2))
 
 /- The audit (`Repaired.lean`'s own convention): `model` depends on Lean's standard
-classical axioms plus exactly one new ingredient, `finitePartition` -- not for the
-well-ordering `Repaired.lean`'s toy `ℕ` case got for free (dense `Time` still has
-none), but because `hasFirstTick` (reused for both `birth` and `timeof`) needs
-*some* structural fact ruling out an unattained infimum, and `finitePartition`'s
-finite shared-tick structure is what supplies it (2026-08-26, retiring the earlier,
-separately-axiomatized `hasFirstInstant`). -/
+classical axioms and nothing else (2026-12-22).  Dense `Time` has no well-ordering such as
+`Repaired.lean`'s toy `ℕ` case got for free;  what rules out an occurrence whose existence
+has an unattained infimum is that an `Occurrence` changes only at the finitely many ticks,
+part of its type.  `hasFirstInstant`, then `finitePartition`, were axioms for this. -/
 #print axioms model
 
 /-- Domain.kerml `ExistsAtBirth` (2026-11-11):  an occurrence that exists at all exists at its
@@ -2366,13 +2605,8 @@ exactly `precedes A B ∨ precedes B A` -- now a plain `Or`, total like everythi
 else here. -/
 noncomputable def nonoverlaps (A B : Occurrence) : Prop := precedes A B ∨ precedes B A
 
-/- `finitePartition`/`tickCount`/`ticks`/`ticks_zero`/`ticks_last`/`ticks_mono`/
-`ticks_constant`/`isTick` moved earlier (2026-08-26, at direct request), right
-after `Lifetimes`'s own `export`, and `finitePartition` itself broadened from
-`Occurrence`-only to every `TVal α` -- `birth_exists`/`timeof_exists` now build
-directly on the tick structure (via `hasFirstTick`) instead of the separate
-`hasFirstInstant` axiom, which is retired entirely. See that section for the
-full doc comment. -/
+/- `tickCount`/`ticks`/`ticks_zero`/`ticks_last`/`ticks_mono`/`ticks_constant`/`isTick` and
+`finitePartition` are earlier, before `Occurrence`, whose type uses them (2026-12-22). -/
 
 /-- SFS.mm `df-next`: `t_2` immediately follows `t_1`. Redefined 2026-08-26 (was
 "`t_1 ≺ t_2` and no `Time` value strictly between them," provably vacuous on
@@ -2633,7 +2867,7 @@ class FeatureAccessFn where
   featureAccess : Occurrence → Element → Occurrence
 export FeatureAccessFn (featureAccess)
 noncomputable instance featureAccessModel : FeatureAccessFn :=
-  ⟨Classical.choose (⟨fun _ _ => fun _ => ∅, trivial⟩ : ∃ _ : Occurrence → Element → Occurrence, True)⟩
+  ⟨Classical.choose (⟨fun _ _ => Occurrence.const ∅, trivial⟩ : ∃ _ : Occurrence → Element → Occurrence, True)⟩
 
 /-- `RunTimeServices.kerml`'s buffer steps, as timed relations: `put v t` is "the
 `put` step ran with value `v` at instant `t`", and likewise `get`/`evict`.
@@ -2696,6 +2930,12 @@ t]]` is the buffer object itself. -/
 def GetIn (d : Occurrence) (f g : Element) (tau : Time) : Set Item :=
   interpValAt (featureAccess (featureAccess d f) g) tau
 
+/-- A feature's value changes only at ticks:  it is an occurrence's. -/
+theorem get_discrete (d : Occurrence) (f : Element) : Discrete (Get d f) :=
+  (featureAccess d f).discrete
+theorem getIn_discrete (d : Occurrence) (f g : Element) : Discrete (GetIn d f g) :=
+  (featureAccess (featureAccess d f) g).discrete
+
 /-! ### Ordered features:  SequenceFunctions' `'#'` (2026-11-29)
 
 `Get`'s `Set Item` forgets the order and the duplicates of an `ordered nonunique` feature's
@@ -2709,13 +2949,15 @@ the element at position `i`, or none.  The DSL writes it as KerML does, `I[[d::f
 class SeqFn where
   seqAt : Occurrence → Time → List Item
   seqAt_mem : ∀ {o : Occurrence} {t : Time} {x : Item}, x ∈ seqAt o t → x ∈ interpValAt o t
-export SeqFn (seqAt seqAt_mem)
+  /-- The order, as the values, changes only at ticks (2026-12-22). -/
+  seqAt_discrete : ∀ o : Occurrence, Discrete (seqAt o)
+export SeqFn (seqAt seqAt_mem seqAt_discrete)
 /-- Opaque (2026-12-07):  `Classical.choice` of the witness, as the other models' `Classical.choose`,
 so that a proof can use only the class's laws, not the witness's values (a definitional
 unfolding -- `tauto`'s, `unfold_projs`' -- would otherwise read `seqAt = []` and prove anything
 from a sequence's element). -/
 noncomputable instance seqModel : SeqFn :=
-  Classical.choice ⟨⟨fun _ _ => [], fun h => absurd h List.not_mem_nil⟩⟩
+  Classical.choice ⟨⟨fun _ _ => [], fun h => absurd h List.not_mem_nil, fun _ => discrete_const []⟩⟩
 
 /-- `I[[d::f,tau]]` in order:  the sequence of feature `f` of `d`'s values at `tau`. -/
 noncomputable def GetSeq (d : Occurrence) (f : Element) (tau : Time) : List Item :=
@@ -2836,10 +3078,11 @@ own `dslTerm`/`dslWff` categories already make, now given a real target on this 
 too. Class-based, same batch/treatment as `Item` above. -/
 class FeatureAccessPropFn where
   featureAccessProp : Occurrence → Element → TProp
-export FeatureAccessPropFn (featureAccessProp)
+  /-- Changing only at ticks, as other features' values do (2026-12-22). -/
+  featureAccessProp_discrete : ∀ d f, Discrete (featureAccessProp d f)
+export FeatureAccessPropFn (featureAccessProp featureAccessProp_discrete)
 noncomputable instance featureAccessPropModel : FeatureAccessPropFn :=
-  ⟨Classical.choose
-    (⟨fun _ _ => fun _ => False, trivial⟩ : ∃ _ : Occurrence → Element → TProp, True)⟩
+  Classical.choice ⟨⟨fun _ _ => fun _ => False, fun _ _ => discrete_const False⟩⟩
 
 /-- `I[[d::e,tau]]`, predicate reading: whether Boolean feature `e` of `d` holds at
 `tau` -- `interpAt` (already used for `\S`3.13.1's `φ @ τ`) applied to
@@ -3165,7 +3408,7 @@ def GetChangeToFalse (d : Occurrence) (e : Element) (tau : Time) (b : Set Item) 
     → b = falseItem
 
 /-- `Chapter/KernelSemanticsChapter.tex` §3.1.5 `df-bl.changed`: redefined
-2026-08-26 via `finitePartition`'s shared ticks, replacing the old unconditional
+2026-08-26 via the shared `ticks`, replacing the old unconditional
 `axiom changed` + `changedIff` pair (which -- see the retired doc comment history
 -- was close to vacuous for ordinary step-function `Occurrence`s: no `t2` ever
 satisfied its three conditions jointly except when `t1` itself was a fresh
@@ -3947,17 +4190,30 @@ class PortEventFn where
   occurs_portEvent : ∀ {p : Occurrence} {u : Time}, Occurs p u → PortEvent p u
   portEvent_occurs : ∀ {p : Occurrence} {t : Time}, PortEvent p t →
     ∃ u : Time, seconds u = seconds t ∧ Occurs p u
-export PortEventFn (PortEvent portEvent_seconds Occurs occurs_portEvent portEvent_occurs)
+  /-- Events occur at ticks (2026-12-22):  an event is something that happens, so there are
+  finitely many.  Until then every instant was a tick, and this said nothing. -/
+  occurs_isTick : ∀ {p : Occurrence} {u : Time}, Occurs p u → isTick u
+export PortEventFn (PortEvent portEvent_seconds Occurs occurs_portEvent portEvent_occurs
+  occurs_isTick)
 /-- `PortEventFn`'s laws are consistent:  a model of them, with no port events.  A theorem, not an
 instance (2026-12-09; it was the opaque instance `portEventModel`, 2026-12-07):  a proof takes
 `[PortEventFn]` as a hypothesis, so it can use only the class's laws -- a definitional unfolding
 (`tauto`'s, `unfold_projs`') of this witness would read `PortEvent = False` and prove anything
 from p@now. -/
 theorem portEventFn_nonempty : Nonempty PortEventFn :=
-  ⟨⟨fun _ _ => False, fun _ => Iff.rfl, fun _ _ => False, fun h => h.elim, fun h => h.elim⟩⟩
+  ⟨⟨fun _ _ => False, fun _ => Iff.rfl, fun _ _ => False, fun h => h.elim, fun h => h.elim,
+    fun h => h.elim⟩⟩
 
 section PortEvents
 variable [PortEventFn]
+
+/-- A port has events at finitely many real times. -/
+theorem portEvent_finite (p : Occurrence) : (seconds '' {t | PortEvent p t}).Finite :=
+  (Set.finite_range fun i => seconds (ticks i)).subset (by
+    rintro _ ⟨t, ht, rfl⟩
+    obtain ⟨u, hu, ho⟩ := portEvent_occurs ht
+    obtain ⟨i, hi⟩ := occurs_isTick ho
+    exact ⟨i, by simp only [hi, hu]⟩)
 
 /-- Across a microstep, an event at a port is observed alike (`portEvent_seconds`). -/
 theorem portEvent_microstep {a b : Occurrence} (h : Microstep a b) (p : Occurrence) :
@@ -4066,6 +4322,24 @@ theorem timedOut_last {ps : Set Occurrence} {d : ℝ} {t w : Time} {q : Occurren
     (hq : q ∈ ps) (h : TimedOut ps d t) (hw : w ≤ t) (ho : Occurs q w) :
     seconds w ≤ seconds t - d :=
   not_lt.mp fun hlt => h.2 q hq w hlt hw ho
+
+omit [PortEventFn] [ArrivalFn] in
+/-- **A timeout can happen**, whatever its length `d`, once `d` seconds are recorded:  for some
+port events, an event at `p` at the start, and a timeout `d` later, with none between
+(2026-12-22:  while `finitePartition` made `now = 0`, no positive timeout could). -/
+theorem timedOut_possible (p : Occurrence) {d : ℝ} (hd : 0 < d) (hn : d ≤ now) :
+    ∃ P : PortEventFn, @TimedOut P {p} d (instant d) := by
+  have hs : seconds (instant d) = d := seconds_instant hd.le hn
+  refine ⟨{ PortEvent := fun q t => q = p ∧ seconds t = 0
+            portEvent_seconds := fun h => by rw [h]
+            Occurs := fun q t => q = p ∧ t = start
+            occurs_portEvent := fun ⟨h, ht⟩ => ⟨h, ht ▸ seconds_start⟩
+            portEvent_occurs := fun ⟨h, ht⟩ => ⟨start, seconds_start.trans ht.symm, h, rfl⟩
+            occurs_isTick := fun ⟨_, ht⟩ => ht ▸ ⟨0, ticks_zero⟩ }, ?_, ?_⟩
+  · exact ⟨p, rfl, start, by rw [seconds_start, hs, sub_self], rfl, seconds_start⟩
+  · rintro q - u hu - ⟨-, rfl⟩
+    rw [seconds_start, hs, sub_self] at hu
+    exact lt_irrefl _ hu
 
 /-- BLESS's `timeout d` with no ports at `t`:  `d` has elapsed since `s` started, `tops = t-d`. -/
 def ElapsedSince (s : Occurrence) (d : ℝ) (t : Time) : Prop :=

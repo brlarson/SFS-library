@@ -333,9 +333,9 @@ Applied identically in either file type:
   hypothesis (`PO.Recursive`, `Assert.lean`'s now public `callsItself`), as BLESS unfolds it;
   sound when the equation has a solution, owed once per recursive assertion, not checked by PO.lean.
   A recursion through instants strictly earlier in seconds has exactly one
-  (`SFS.existsUnique_seconds_rec`, 2026-12-09:  `finitePartition` makes every instant a tick, so
-  `Time` is finite, `isTick_of`); the Open PCA Pump's `NotTooSoon.lean` discharges it for
-  `PATIENT_REQUEST_NOT_TOO_SOON`, for each part that assumes its equation.
+  (`SFS.existsUnique_window_rec`, 2026-12-22:  a recursion on a window of earlier seconds, over
+  dense time;  what starts it must start at an instant, `SFS.FromRight`); the Open PCA Pump's
+  `NotTooSoon.lean` discharges it for `PATIENT_REQUEST_NOT_TOO_SOON`, for each part that assumes its equation.
 - `Lean4SFS/PO.lean` (2026-11-09) turns the SFS Proof Assistant's proof obligations (`.po`, written by
   its `VCgen.py`) into Lean theorems to prove: `lake env lean --run PO.lean <dir>/VVI_0.po` writes
   `VVI_0.lean` beside it, one `theorem Name : holds (cond% << Name : decls : (P) implies (Q) >>)` per

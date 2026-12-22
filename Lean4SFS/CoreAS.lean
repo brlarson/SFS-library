@@ -419,7 +419,7 @@ folding that single resulting `ℕ` back into an `Element` -- done via `aliasIds
 List.replicate n ""`, injective in `n` via `List.length` alone, avoiding any need to
 encode the result as a `String` in turn. This is the one axiom in the survey's
 category-4 list (`no_interpenetration`, `hasFirstInstant`, `finitePartition` in
-`SFS.lean`, and `df_types`'s whole `Design`/`VT` cluster here) that turned out to
+`SFS.lean`, a theorem since 2026-12-22, and `df_types`'s whole `Design`/`VT` cluster here) that turned out to
 need neither a vacuity trick nor a new modeling commitment, just a real but
 self-contained cardinality argument. -/
 def encodePair (a b : Element) : Element :=

@@ -924,8 +924,9 @@ equation it may unfold one level.  So does a theorem here:  the theorem binds it
 as a function of its parameters' types (`Instant` → `Time`, `Nat` → `ℕ`, `Real` → `ℝ`), and
 takes its defining equation as a hypothesis, `forall x~Instant are (R(x) implies (body)) and
 ((body) implies R(x))`, beside the part's assumptions.  Sound when the equation has a solution,
-owed once per recursive assertion and not checked here.  A recursion through instants strictly
-earlier in seconds has exactly one (`SFS.existsUnique_seconds_rec`, 2026-12-09:  `Time` is finite);
+owed once per recursive assertion and not checked here.  A recursion through a window of
+earlier seconds has exactly one (`SFS.existsUnique_window_rec`, 2026-12-22, over dense time), given
+that what starts it starts at an instant (`SFS.FromRight`), as a feature's value or a port's event does;
 the Open PCA Pump's `NotTooSoon.lean` proves it for `PATIENT_REQUEST_NOT_TOO_SOON`. -/
 
 /-- A recursive labelled assertion:  its name, its formals with their DSL types, its body. -/

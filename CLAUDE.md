@@ -17,7 +17,7 @@ build, test, or lint tooling in the traditional sense.
   `FlatStates.sysml`, `Hoare.kerml`,
   `ItemPortInterface.sysml`, `LTL.kerml`, `Mereology.kerml`, `Regions.kerml`,
   `RunTimeServices.kerml`, `Specifications.sysml`, `Tangibility.kerml`, `UseCaseConformance.sysml`,
-  `Verdicts.kerml`).
+  `VCP.sysml`, `Verdicts.kerml`).
   `Specifications.sysml` (2026-12-20) defines `Specification`, a requirement def for a low-level
   requirement stated by its own `@Assert`: its subject is the design element that implements it
   (mostly a part or port, by its metaobject), `nlRequirement` the natural-language requirement it

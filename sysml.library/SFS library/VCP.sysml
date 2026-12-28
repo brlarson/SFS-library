@@ -3,6 +3,7 @@
 library package VCP {
   private import VerificationCases::*;
   private import ScalarValues::Boolean;
+  private import ScalarValues::String;
 
   abstract constraint def Criterion {
     doc /* A Criterion determines whether an actual value passes VCP.
@@ -17,12 +18,17 @@ library package VCP {
   
   abstract verification def VCP {
     doc /* VCP pattern has a subject, the attribute being evaluated,
-     * the criterion applied, and returns a verdict */
+     * the criterion applied, and returns a verdict.  Proof may be cited as evidence beside it:
+     * the verdict is the criterion's alone. */
     subject mySystem; 
     attribute actualValue;
     constraint criterion : Criterion {
       in :>> actualValue = VCP::actualValue;
     }
+    attribute proof : String[0..*] {
+      doc /* names of the theorems that bear on what is verified, if any */ }
+    attribute po : String[0..*] {
+      doc /* names of the proof obligations those theorems rest on, if any */ }
     
     return verdict : VerdictKind = PassIf(criterion.passes);
   }

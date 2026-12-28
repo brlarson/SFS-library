@@ -312,9 +312,11 @@ Applied identically in either file type:
   cannot follow the feature as it is reassigned. A value set where a real is wanted is read with
   `realOf(...)` (`SFS.realOf`, the inverse of `ofReal`, 2026-11-04): a `Real` feature in seconds takes
   part in arithmetic on seconds, `instant(seconds(now) - realOf(I[[VVI::lrl_s,now]]))`. A quantity
-  with a unit (a `DurationValue`) has no Lean counterpart: convert it in KerML,
-  `attribute lrl_s : Real = ConvertQuantity(lrl.itm.value, SI::s).num as Real;` (`num` is a
-  `Number[1..*]`, hence the cast), and read that attribute.
+  (a `DurationValue`) is read the same way, `realOf(...)` its magnitude in the coherent SI unit of its
+  kind (seconds, V, m³/s); VCgen converts a literal, `6 [SI::min]`, to that (`360`, 2026-12-28). In
+  SysML the attribute has no unit, only a literal does. The earlier way, still VVI's, converts it in
+  the model: `attribute lrl_s : Real = ConvertQuantity(lrl.itm.value, SI::s).num as Real;` (`num` is a
+  `Number[1..*]`, hence the cast), and reads that attribute.
 - **Calling an assertion by name** (2026-11-04). A formula may call another named assertion of the
   same declaration, `VS()` or `PACE(now)` (BLESS's assertion invocation). A call is textual
   substitution: the callee's body, parenthesized, with each formal parameter (a name declared in

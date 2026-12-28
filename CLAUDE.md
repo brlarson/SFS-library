@@ -16,7 +16,8 @@ build, test, or lint tooling in the traditional sense.
   `Assertion.kerml`, `Assurance.sysml`, `DispatchTriggers.kerml`, `Domain.kerml`,
   `FlatStates.sysml`, `Hoare.kerml`,
   `ItemPortInterface.sysml`, `LTL.kerml`, `Mereology.kerml`, `Regions.kerml`,
-  `RunTimeServices.kerml`, `Specifications.sysml`, `Tangibility.kerml`, `UseCaseConformance.sysml`).
+  `RunTimeServices.kerml`, `Specifications.sysml`, `Tangibility.kerml`, `UseCaseConformance.sysml`,
+  `Verdicts.kerml`).
   `Specifications.sysml` (2026-12-20) defines `Specification`, a requirement def for a low-level
   requirement stated by its own `@Assert`: its subject is the design element that implements it
   (mostly a part or port, by its metaobject), `nlRequirement` the natural-language requirement it
@@ -158,7 +159,8 @@ state's start (BLESS `tops`) at which a dispatch condition leaving the state hol
 Its rule `Dispatch` (`triple_dispatch`) takes `D`, the disjunction of all those conditions. The
 triggers are KerML predicates (2026-12-28), in `DispatchTriggers.kerml`, which `FlatStates` imports
 publicly:  immediate, as a guard is, and evaluated at `now`. A `calc def` is a `Computation`, a
-`Performance`; SysML has no notation for a function, hence the `.kerml` file. A trigger
+`Performance`; SysML has no notation for a function, hence the `.kerml` file. Likewise
+`VerificationCases::PassIf` is a KerML function, in `Verdicts.kerml`, imported publicly. A trigger
 does not take its event:  the effect does, with `accept via p`. `Arrived(p)` is BLESS's `p` (2026-11-13):
 an event at `p` now, queued (`ArrivedSemantics`:  `aport@now and exists v~Item that v in
 I[[aport::incomingBuffer::elements,now]]`), so a dispatch on it gives `p@now`; VVI's T4/T8

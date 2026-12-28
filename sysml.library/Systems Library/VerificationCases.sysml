@@ -67,16 +67,9 @@ standard library package VerificationCases {
 		error;
 	}
 	
-	calc def PassIf {
-		doc
-		/*
-		 * PassIf returns a pass or fail VerdictKind depending on whether its argument is
-		 * true or false.
-		 */
-	
-		in attribute isPassing : Boolean;
-		return attribute verdict : VerdictKind = if isPassing? VerdictKind::pass else VerdictKind::fail;
-	}
+//SFS:  PassIf is immediate, a KerML function rather than a calc def, which is a Performance.
+//SFS:  SysML has no notation for a function, so it is in Verdicts.kerml.
+	public import Verdicts::PassIf;
 	
 	metadata def VerificationMethod {
 		doc

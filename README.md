@@ -9,6 +9,7 @@ machine-checkable semantics added to the standard library's informal definitions
 | `sysml.library/` | The `.kerml` and `.sysml` sources: the OMG standard library (from [Systems-Modeling/SysML-v2-Release](https://github.com/Systems-Modeling/SysML-v2-Release)) with SFS changes in place, each marked by a `//SFS` comment, and the SFS's own libraries in `sysml.library/SFS library/`. |
 | `Lean4SFS/` | The public part of Lean4SFS, the Lean 4 formalization of the SFS. It is enough for `lake` to check a model's proofs (see `Lean4SFS/README.md`). |
 | `AADLpp/` | AADL++ (`AADLpp.sysml`), which specializes `AADL.sysml` of the [AADL-Library](https://github.com/Systems-Modeling/AADL-Library) with SFS's item ports and flat state machines. A model imports `AADLpp::*` alone. |
+| `PREMIS/` | `AssurancePremis.sysml`, a looser form of the SFS library's `Assurance` that can hold any assurance case exported from Argevide's PREMIS, even an unfinished one, and how to map PREMIS's Simple JSON format to it. |
 
 The [Open PCA Pump](https://github.com/brlarson/Open-PCA-Pump) is a complete model built with these
 libraries, with its proofs.
@@ -32,6 +33,8 @@ absolute or relative to the `syside.toml`:
 
     std = "../SFS-library/sysml.library"
     include = ["../AADL-Library/aadl.library", "../SFS-library/AADLpp"]
+
+A model that imports `AssurancePremis::*` adds `"../SFS-library/PREMIS"` to `include`.
 
 Then check the model:
 

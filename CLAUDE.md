@@ -43,6 +43,12 @@ build, test, or lint tooling in the traditional sense.
   the standard library by itself, before anything `include`d, so a standard-library file
   importing the AADL-Library fails there ("No Namespace named 'AADL_Project'"), though `syside
   check` and the editor accept it.
+- `PREMIS/AssurancePremis.sysml` (2026-12-28) is a looser form of `Assurance.sysml`, able to hold any
+  assurance case exported from PREMIS as Simple JSON, even an unfinished one: the Guide's rules are
+  completeness checks for a converter, not multiplicities. Its header lists the deliberate
+  differences; in all else it is `Assurance`, so a change to one is made to the other.
+  `premis-json-to-sysml2-mapping.md` has the conversion rules. It is not in `sysml.library/`: a model
+  using it `include`s `PREMIS/`, and imports it or `Assurance`, not both.
 - Everywhere else under `sysml.library/` (`Kernel Libraries/`, `Domain Libraries/`, `Systems Library/`) mirrors
   the upstream `Systems-Modeling/SysML-v2-Release` standard library, **with in-place SFS modifications**.
   Modified lines/blocks are marked with a `//SFS` comment (e.g. `//SFS: fundamental change of Occurrence to be

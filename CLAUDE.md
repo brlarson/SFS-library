@@ -13,7 +13,8 @@ build, test, or lint tooling in the traditional sense.
 
 - `sysml.library/SFS library/` — the SFS-specific content (net-new
   `.kerml`/`.sysml` files: `Allen.kerml`, `Assert.sysml`, `AssertKinds.sysml`,
-  `Assertion.kerml`, `Assurance.sysml`, `Domain.kerml`, `FlatStates.sysml`, `Hoare.kerml`,
+  `Assertion.kerml`, `Assurance.sysml`, `DispatchTriggers.kerml`, `Domain.kerml`,
+  `FlatStates.sysml`, `Hoare.kerml`,
   `ItemPortInterface.sysml`, `LTL.kerml`, `Mereology.kerml`, `Regions.kerml`,
   `RunTimeServices.kerml`, `Specifications.sysml`, `Tangibility.kerml`, `UseCaseConformance.sysml`).
   `Specifications.sysml` (2026-12-20) defines `Specification`, a requirement def for a low-level
@@ -150,14 +151,17 @@ State machines for verification use `SFS library/FlatStates.sysml` (AADL/BLESS: 
 entry/do/exit). A state usage's `@Assert{k=AssertKind::stateAssertion; ...}` is what is true of the
 system at every instant that state is active (BLESS's state assertion).
 A `DispatchTransition` leaving a `CompleteState` has a dispatch condition as its guard,
-built from the trigger calcs `Arrived(p)`, `Timeout((p,q), d)` and `Elapsed(transitionLinkSource, d)`
+built from the triggers `Arrived(p)`, `Timeout((p,q), d)` and `Elapsed(transitionLinkSource, d)`
 with `and`/`or` (BLESS `on dispatch p and q or timeout (p q) d`). It waits for its guard
 (`TransitionPerformance::waitsForGuard`, `WaitForGuard`):  it is taken at the first instant from the
 state's start (BLESS `tops`) at which a dispatch condition leaving the state holds (`Hoare::NoneSince`).
-Its rule `Dispatch` (`triple_dispatch`) takes `D`, the disjunction of all those conditions. A trigger
+Its rule `Dispatch` (`triple_dispatch`) takes `D`, the disjunction of all those conditions. The
+triggers are KerML predicates (2026-12-28), in `DispatchTriggers.kerml`, which `FlatStates` imports
+publicly:  immediate, as a guard is, and evaluated at `now`. A `calc def` is a `Computation`, a
+`Performance`; SysML has no notation for a function, hence the `.kerml` file. A trigger
 does not take its event:  the effect does, with `accept via p`. `Arrived(p)` is BLESS's `p` (2026-11-13):
-an event at `p` now, queued (`ArrivedSemantics`:  `aport@birth(self) and exists v~Item that v in
-I[[aport::incomingBuffer::elements,birth(self)]]`), so a dispatch on it gives `p@now`; VVI's T4/T8
+an event at `p` now, queued (`ArrivedSemantics`:  `aport@now and exists v~Item that v in
+I[[aport::incomingBuffer::elements,now]]`), so a dispatch on it gives `p@now`; VVI's T4/T8
 dispatch on `Arrived(s)` and take the event, `accept AadlEvent via s`, which the PA's ReduceAtomic
 reduces by `Accept` (`P -> Q`; PO.lean `reduce_accept`, `AcceptEffect`, `triple_accept_effect`). An
 action's frame (`Hoare::Frame`, `Unchanged`, `UnchangedExcept`) covers only the occurrences sharing its

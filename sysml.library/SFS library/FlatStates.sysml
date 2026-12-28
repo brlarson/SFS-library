@@ -28,6 +28,9 @@ library package FlatStates {
   private import ScalarValues::*;
   private import Assert::*;
   private import AssertKinds::*;
+  // the dispatch triggers Arrived, Timeout and Elapsed, for the guards of DispatchTransitions:
+  // SFS:  KerML predicates, immediate, as SysML has no notation for a function
+  public import DispatchTriggers::*;
   
   state def FlatState :> States::StateAction {
     doc /* Flat state without substates or actions. */
@@ -152,49 +155,6 @@ library package FlatStates {
     in receiver : FinalState, CompleteState, ExecutionState :>> receiver;
   
 
-  }
-
-  // Dispatch triggers, for the guards of DispatchTransitions
-
-  calc def Arrived {
-    doc /* dispatch trigger "p" (BLESS):  an event arrived at aport now, BLESS's p@now, and is
-      * queued in its incomingBuffer, not yet taken.  The thread waits in a complete state while
-      * real time passes, and inputs arrive only at microstep 0 (Domain::Arrives), so an event
-      * that arrives while it waits dispatches it then; one arriving at the seconds of a
-      * transition is observed at those seconds (an event is seen at every microstep of its
-      * seconds), so it dispatches the thread from the state the transition enters.  A
-      * transition dispatched on it takes the event in its effect, accept via aport (2026-11-13;
-      * before, an event queued at any earlier time). */
-    @Assert{n="ArrivedSemantics";
-      f="<<ArrivedSemantics : : (arrived = true) iff (aport@birth(self) and "+
-        "(exists v~Item that v in I[[aport::incomingBuffer::elements,birth(self)]])) >>";}
-    in aport : Occurrence[1];
-    return arrived : Boolean[1];
-  }
-
-  calc def Timeout {
-    doc /* dispatch trigger "timeout (p q) d" (BLESS):  the latest event at any of ports was
-      * duration seconds ago, and none has occurred since, up to and including the dispatch
-      * (Domain::Occurs, 2026-11-17):  an event earlier in the dispatch's own seconds restarts
-      * the timer, but the events its effect sends, later, do not count.  An event at a port is a
-      * transfer to it done (an arrival) or one from it starting (a departure) (Lean:
-      * SFS.PortEvent, SFS.Occurs, SFS.TimedOut). */
-    @Assert{n="TimeoutSemantics";
-      f="<<TimeoutSemantics : : (timedOut = true) iff TimedOut(ports,duration,birth(self)) >>";}
-    in ports : Occurrence[1..*];
-    in duration : Real[1];
-    return timedOut : Boolean[1];
-  }
-
-  calc def Elapsed {
-    doc /* dispatch trigger "timeout d" (BLESS), with no ports:  duration seconds since since
-      * started, BLESS's tops = now - d.  In a dispatch transition's guard, since is its
-      * transitionLinkSource, the complete state, which started when the thread suspended. */
-    @Assert{n="ElapsedSemantics";
-      f="<<ElapsedSemantics : : (elapsed = true) iff ElapsedSince(since,duration,birth(self)) >>";}
-    in since : Occurrence[1];
-    in duration : Real[1];
-    return elapsed : Boolean[1];
   }
 
 }

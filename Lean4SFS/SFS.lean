@@ -2585,9 +2585,10 @@ noncomputable def meets (A B : Occurrence) : Prop :=
   effectiveEnd A = birth B ∧ ¬ openRight A ∧ ¬ openLeft B
 /-- SFS.mm `df-starts`, now total via `effectiveEnd`. `openLeft A = openLeft B`
 (2026-08-26) matches `Allen.kerml`'s real formula -- both boundaries must agree
-open/closed the same way for `starts` to hold. -/
+open/closed the same way for `starts` to hold.  `A` ends first, as Allen has it (2026-12-29:
+it was the converse, started by). -/
 noncomputable def starts (A B : Occurrence) : Prop :=
-  birth A = birth B ∧ (effectiveEnd B).val ≺ (effectiveEnd A).val ∧ openLeft A = openLeft B
+  birth A = birth B ∧ (effectiveEnd A).val ≺ (effectiveEnd B).val ∧ openLeft A = openLeft B
 /-- SFS.mm `df-during`, now total via `effectiveEnd`; a use of `Temporal.during`,
 definitionally the former body. -/
 noncomputable def during (A B : Occurrence) : Prop := Temporal.during A B

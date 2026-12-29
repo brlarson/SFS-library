@@ -2085,11 +2085,11 @@ example : domain% <<nonoverlaps : x~Occurrence, y~Occurrence : birth(y) > death(
 -- below confirms exact agreement, same as `precedes`/`meets`/`overlaps`/`during`/
 -- `nonoverlaps` above.
 #check domain% <<starts : x~Occurrence, y~Occurrence :
-  birth(x) = birth(y) and death(y) < death(x)
+  birth(x) = birth(y) and death(x) < death(y)
   and x.openLeft = y.openLeft >>
 
 example : domain% <<starts : x~Occurrence, y~Occurrence :
-  birth(x) = birth(y) and death(y) < death(x)
+  birth(x) = birth(y) and death(x) < death(y)
   and x.openLeft = y.openLeft >> = starts := rfl
 
 #check domain% <<finishes : x~Occurrence, y~Occurrence :

@@ -45,15 +45,17 @@ library package Allen {
     y.startShot < x.endShot 
   }
 
+//SFS:  x starts y when they begin together and x ends first, as Allen has it (2026-12-29:  it was
+//SFS:  the converse, started by)
   predicate starts {
     @Assert{n="starts"; f="<<starts : x~Occurrence, y~Occurrence :"+
-      " birth(x) = birth(y) and death(y) < death(x)"+
+      " birth(x) = birth(y) and death(x) < death(y)"+
       " and x.openLeft = y.openLeft >>"; t="starts";}
     doc /* both should be the same for open-left */
     in x : Occurrence;
     in y : Occurrence;
     return : Boolean[1];
-    (x.startShot == y.startShot) and (y.endShot < x.endShot)
+    (x.startShot == y.startShot) and (x.endShot < y.endShot)
       and x.openLeft == y.openLeft
   }
 

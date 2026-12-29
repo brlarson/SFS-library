@@ -834,6 +834,18 @@ partial def shiftPeriods (n : TSyntax `dslTerm) : MacroM (Option (TSyntax `dslTe
     else Macro.throwErrorAt n "a shift is backward only:  φ^(-k) is φ k periods ago, φ^0 at this period's dispatch;  BLESS's φ^1 reads the future (state it a period later, or as the value when the transition is done)"
   | _ => Macro.throwErrorAt n "a shift is backward only:  write φ^(-k), k a natural number, or φ^0"
 
+/-- Whether a term is made of numerals alone, `1`, `(1 / 3)`, `2 * (1 / 3)`, so that nothing in it
+says what kind of number it is. -/
+partial def isNumeric : TSyntax `dslTerm → Bool
+  | `(dslTerm| $_:num) => .true
+  | `(dslTerm| ($a:dslTerm)) => isNumeric a
+  | `(dslTerm| -$a:dslTerm) => isNumeric a
+  | `(dslTerm| $a:dslTerm + $b:dslTerm) => isNumeric a && isNumeric b
+  | `(dslTerm| $a:dslTerm - $b:dslTerm) => isNumeric a && isNumeric b
+  | `(dslTerm| $a:dslTerm * $b:dslTerm) => isNumeric a && isNumeric b
+  | `(dslTerm| $a:dslTerm / $b:dslTerm) => isNumeric a && isNumeric b
+  | _ => .false
+
 mutual
 
 /-- `dslTerm` → the `SFS.lean`/Lean term it denotes. -/
@@ -926,7 +938,13 @@ partial def elabDslTerm : TSyntax `dslTerm → MacroM (TSyntax `term)
   | `(dslTerm| $a:dslTerm + $b:dslTerm) => do `($(← elabDslTerm a) + $(← elabDslTerm b))
   | `(dslTerm| $a:dslTerm - $b:dslTerm) => do `($(← elabDslTerm a) - $(← elabDslTerm b))
   | `(dslTerm| $a:dslTerm * $b:dslTerm) => do `($(← elabDslTerm a) * $(← elabDslTerm b))
-  | `(dslTerm| $a:dslTerm / $b:dslTerm) => do `($(← elabDslTerm a) / $(← elabDslTerm b))
+  -- A division of numerals is of reals (2026-12-29).  Beside a real in `<`, `<=`, `>` or `>=`, which
+  -- also compare a real with a natural number, `(1 / 6000000)` was otherwise a natural number, the
+  -- quotient 0:  `x <= (1 / 6000000)` said, silently, `x <= 0`.  Beside a real in `=`, `+` or
+  -- `*` it was real already, and is the same term as before.
+  | `(dslTerm| $a:dslTerm / $b:dslTerm) => do
+    let q ← `($(← elabDslTerm a) / $(← elabDslTerm b))
+    if isNumeric a && isNumeric b then `(($q : ℝ)) else pure q
   | `(dslTerm| -$a:dslTerm) => do `(-$(← elabDslTerm a))
   | `(dslTerm| ($a:dslTerm)) => elabDslTerm a
   | `(dslTerm| { $xs,* }) => do
@@ -1600,6 +1618,19 @@ example : (2 : Set SFS.Item) * 3 + 1 = 7 := by
   rw [SFS.ofInt_mul, SFS.ofInt_add]; rfl
 example : SFS.IntLt (0 : Set SFS.Item) 5 := SFS.intLt_ofInt.mpr (by decide)
 example : SFS.valNat (4 : Set SFS.Item) = 4 := SFS.valNat_ofInt 4
+
+-- A fraction of numerals is a real in every comparison (2026-12-29), on either side.  Each would fail
+-- if it were the natural number 0, its quotient, as in `<`, `<=`, `>` and `>=` it was.
+example : (cond% << realOf(v) < (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => SFS.realOf v < 1 / 3 := rfl
+example : (cond% << realOf(v) <= (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => SFS.realOf v ≤ 1 / 3 := rfl
+example : (cond% << realOf(v) > (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => 1 / 3 < SFS.realOf v := rfl
+example : (cond% << realOf(v) >= (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => 1 / 3 ≤ SFS.realOf v := rfl
+example : (cond% << realOf(v) = (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => SFS.realOf v = 1 / 3 := rfl
+example : (cond% << realOf(v) <> (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => SFS.realOf v ≠ 1 / 3 := rfl
+example : (cond% << (1 / 3) < realOf(v) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => 1 / 3 < SFS.realOf v := rfl
+example : (cond% << realOf(v) <= 2 * (1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => SFS.realOf v ≤ 2 * (1 / 3) := rfl
+example : (cond% << realOf(v) <= -(1 / 3) >>) = fun (v : Set SFS.Item) (_ : SFS.Time) => SFS.realOf v ≤ -(1 / 3) := rfl
+example : (cond% << (1 / 3) < (1 / 2) >>) = fun (_ : SFS.Time) => ((1 / 3 : ℝ) < 1 / 2) := rfl
 
 -- A postcondition `a = 5` on an action (`self`), and one reaching a subaction's feature, read as
 -- Conditions:  `fun a self t => Get self a t = 5`, the numeral a value set (`SFS.numItem`).

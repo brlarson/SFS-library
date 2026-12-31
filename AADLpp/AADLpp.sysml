@@ -516,13 +516,13 @@ library package <AADLpp> 'AADL++' {
     doc /* needed to avoid multiple inheritance issue with conjugation */
   }
 
-  abstract port def AadlppEventDataPort :> AadlppEventPort, AADL::EventDataPort,
+  abstract port def AadlppEventDataPort :> AadlPort, AADL::EventDataPort,
       IPI::EventDataPort {
     doc /* Event Data Port, see AADLv2.3 (8.3); an event port whose item is an AadlEventData;
       * specialize EventDataPort for a specialization of AadlEventData, the item it sends, whose
       * value is the data type (IPI::EventDataPort); conjugate it for in ports */
-    out item :>> IPI::EventPort::itm, IPI::EventDataPort::itm;
-    inout part :>> AadlppEventPort::type, AADL::EventDataPort::type [1];
+    out item :>> IPI::EventDataPort::itm;
+    inout part :>> AadlPort::type, AADL::EventDataPort::type [1];
   }
   port def '~AadlppEventDataPort' :> AadlppEventDataPort::'~AadlppEventDataPort',
       IPI::'~EventDataPort' {

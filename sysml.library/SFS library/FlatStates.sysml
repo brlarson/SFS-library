@@ -64,8 +64,9 @@ library package FlatStates {
   state def <IS> InitialState :> FlatState {
     doc /* Initial state, which may only have an incoming transition from start:  it is entered at
       * start, when the system starts, so a StateMachine needs no entry action to say so */
-    //SFS (2026-12-31):  a succession from the state machine's start would put it after start, where
-    //SFS:  its assertion is commonly now = start (HappensBefore:  strictly before)
+    //SFS (2026-12-31):  a succession from the state machine's start would put it after start
+    //SFS:  (HappensBefore:  strictly before).  It lasts until the tick after the transition leaving
+    //SFS:  it starts, so an assertion of it is of start's seconds, seconds(now) = 0, not now = start
     @Assert{n="InitialSemantics"; f="<<InitialSemantics : : birth(self) = start >>";
       t="InitialSemantics";}
   }

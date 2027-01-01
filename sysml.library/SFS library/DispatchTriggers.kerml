@@ -18,8 +18,8 @@ library package DispatchTriggers {
   predicate Arrived {
     doc /* dispatch trigger "p" (BLESS):  an event arrived at aport now, BLESS's p@now, and is
       * queued in its incomingBuffer, not yet taken.  The thread waits in a complete state while
-      * real time passes, and inputs arrive only at microstep 0 (Domain::Arrives), so an event
-      * that arrives while it waits dispatches it then; one arriving at the seconds of a
+      * real time passes, so an event that arrives while it waits dispatches it then, at whatever
+      * microstep (Domain::Arrives; 2027-01-01, before only at microstep 0); one arriving at the seconds of a
       * transition is observed at those seconds (an event is seen at every microstep of its
       * seconds), so it dispatches the thread from the state the transition enters.  A
       * transition dispatched on it takes the event in its effect, accept via aport (2026-11-13;
@@ -36,7 +36,7 @@ library package DispatchTriggers {
       * duration seconds ago, and none has occurred since, up to and including the dispatch
       * (Domain::Occurs, 2026-11-17):  an event earlier in the dispatch's own seconds restarts
       * the timer, but the events its effect sends, later, do not count.  An event at a port is a
-      * transfer to it done (an arrival) or one from it starting (a departure) (Lean:
+      * transfer to it done (an arrival) or a send via it done (a departure) (Lean:
       * SFS.PortEvent, SFS.Occurs, SFS.TimedOut). */
     @Assert{n="TimeoutSemantics";
       f="<<TimeoutSemantics : : (timedOut = true) iff TimedOut(ports,duration,now) >>";}

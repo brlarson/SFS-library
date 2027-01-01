@@ -32,6 +32,7 @@ standard library package Actions {
 
 //SFS
 	private import Domain::SetNow;	
+	private import Hoare::TargetOf;
 	private import Domain::Instant;
 	private import Assert::*;  //SFS:  @Assert
 	private import AssertKinds::*;  //SFS:  @Assert{k=...}
@@ -233,20 +234,42 @@ standard library package Actions {
 		 * A SendAction is an Action used to type SendActionUsages. It initiates a Transfer
 		 * from a designated sender Occurrence with a given payload, optionally to a designated receiver.
 		 */
-		//SFS:  semantics:  when done, the payload is held in the sender's own outgoingBuffer (its
-		//SFS:  element), as BLESS's port output p!(e) leaves e on the port, and nothing in the send's
-		//SFS:  context (this) has changed.  Nothing is said of the receiver:  it is usually another
+		//SFS:  semantics:  when its loadOutgoingBuffer is done, the payload is held in the sender's own
+		//SFS:  outgoingBuffer (its element), as BLESS's port output p!(e) leaves e on the port, and when
+		//SFS:  the send is done nothing in its context (this) has changed.  A send to a receiver is not
+		//SFS:  done until its transfer is, and by then another send may have replaced what is in the
+		//SFS:  buffer, so until 2026-12-31, when this said effectiveEnd(self), it could be false.  Nothing is said of the receiver:  it is usually another
 		//SFS:  part, which may already have taken the payload out of its incomingBuffer.  Rule:
 		//SFS:  reduces to an implication, as BLESS reduces port output.
 		@Assert{n="SendSemantics";
 			f="<<SendSemantics : payload~Item : payload in "+
-				"I[[sender::outgoingBuffer::element,effectiveEnd(self)]] and Unchanged(self) >>";
+				"I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] and Unchanged(self) >>";
 			t="SendSemantics";}
 		@Assert{k=AssertKind::rule; n="Send";
 			f="<<Send : P,Q~Condition, payload~Item : "+
-				"(P@birth(self) and payload in I[[sender::outgoingBuffer::element,effectiveEnd(self)]] "+
+				"(P@birth(self) and payload in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] "+
 				"and Unchanged(self) implies Q@effectiveEnd(self)) implies Triple(P,self,Q) >>";
 			t="triple_send";}
+		//SFS:  a send via an event port (Hoare::EventPortAssertion, M its guaranty) is an event there,
+		//SFS:  occurring when the payload is loaded, so that the port then holds it (2026-12-31;  until
+		//SFS:  then only the SFS Proof Assistant's reduction of SendEventPort and Domain::Occurs' doc
+		//SFS:  said that it is an event, when the send is done:  for a send via the part's own port, the
+		//SFS:  same, SendViaPortSemantics).  A data port has no event.
+		@Assert{n="SendEventSemantics";
+			f="<<SendEventSemantics : M~Condition : EventPortAssertion(sender,M) implies "+
+				"Occurs(sender,effectiveEnd(loadOutgoingBuffer)) >>"; t="SendEventSemantics";}
+		//SFS (2027-01-01):  two kinds of send.  Via one of the part's own ports (Hoare::OwnPort), the
+		//SFS:  part does not know who receives, deliberately:  the port may be connected to nothing, when
+		//SFS:  what is sent disappears, or by any number of interfaces, each of which moves it on
+		//SFS:  (IPI::MessageInterface), perhaps through other ports, where it is forwarded (IPI::Forward).
+		//SFS:  So such a send names no receiver, and is done when its payload is loaded.  Via anything
+		//SFS:  else, or with no via, it names one, and is done when its own transfer is.
+		@Assert{n="SendReceiverSemantics";
+			f="<<SendReceiverSemantics : : (exists r~Item that r in I[[self::receiver,birth(self)]]) "+
+				"iff not OwnPort(sender,self) >>"; t="SendReceiverSemantics";}
+		@Assert{n="SendViaPortSemantics";
+			f="<<SendViaPortSemantics : : OwnPort(sender,self) implies "+
+				"effectiveEnd(self) = effectiveEnd(loadOutgoingBuffer) >>"; t="SendViaPortSemantics";}
 		//SFS:  rule for a send via an event port (sender :> IPI::EventPort), applied exclusively in
 		//SFS:  place of Send:  M is the port's guaranty (k=AssertKind::guaranty;
 		//SFS:  Hoare::EventPortAssertion, BLESS's M(p)),
@@ -255,13 +278,13 @@ standard library package Actions {
 		@Assert{k=AssertKind::rule; n="SendEventPort";
 			f="<<SendEventPort : P,Q,M~Condition, payload~Item : EventPortAssertion(sender,M) and "+
 				"(forall t~Instant are P@t implies M@t) and "+
-				"(P@birth(self) and payload in I[[sender::outgoingBuffer::element,effectiveEnd(self)]] "+
+				"(P@birth(self) and payload in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] "+
 				"and Unchanged(self) implies Q@effectiveEnd(self)) implies Triple(P,self,Q) >>";
 			t="triple_send_event_port";}
 	
 		in :>> payload: Anything[1];
 		in :>> sender: Occurrence[1] default this;
-		in :>> receiver: Occurrence[1];
+		in :>> receiver: Occurrence[0..1];
 
 //	    ref sentMessage :>> sentTransfer: MessageTransfer, MessageAction {
 //	        in :>> MessageTransfer::payload, MessageAction::payload, Transfers::SendPerformance::sentTransfer::payload;
@@ -467,10 +490,12 @@ standard library package Actions {
 		 */
 		//SFS:  semantics:  taken only when its guard holds (G is the guard as a Condition), evaluated
 		//SFS:  instantaneously when the transition starts; the accepter starts the tick after (guard
-		//SFS:  then accept, HJB), the effect the tick after the accepter is done (accept then effect,
-		//SFS:  HJB), and the transition is done when the effect is.  Rule:  reduces to the guard
-		//SFS:  implication, carries across both immediate successions (CarryTest, Carry), and triples
-		//SFS:  about the accepter and the effect.
+		//SFS:  then accept, HJB), the effect after the accepter is done (accept then effect;  of a state
+		//SFS:  transition, the source state ends the tick after the accept, and the effect starts the
+		//SFS:  tick after that), and the transition is done when the effect is.  Rule:  reduces to the
+		//SFS:  guard implication, carries from the guard to the accepter and from it to the effect
+		//SFS:  (CarryTest, Carry), nothing in its context happening between, and triples about the
+		//SFS:  accepter and the effect.
 		@Assert{n="TransitionSemantics";
 			f="<<TransitionSemantics : G~Condition, guard~BooleanEvaluation : (forall t~Instant are G@t "+
 				"iff I[[self::guard,t]] = true) and G@birth(self) and effectiveEnd(effect) = "+
@@ -573,11 +598,13 @@ standard library package Actions {
 		 * assignmentActions is the base feature for all AssignmentActionsUsages.
 		 */
 		 
-        in target : Occurrence[1] default that as Occurrence {
+//SFS (2026-12-31):  TargetOf(self), not that as Occurrence, the action the assignment is in:  the
+//SFS:  assigned feature is usually the part's, which that action does not have.
+        in target : Occurrence[1] default TargetOf(self) {
             doc
             /*
-             * The default target for assignmentActions is its featuring instance (if that is 
-             * an Occurrence).
+             * The default target for assignmentActions is the nearest occurrence around it that has
+             * the assigned feature.
              */
         }
 	}

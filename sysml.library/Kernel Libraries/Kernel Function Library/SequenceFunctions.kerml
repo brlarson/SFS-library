@@ -87,7 +87,8 @@ standard library package SequenceFunctions {
 	}
 	function excluding{ in seq: Anything[0..*] ordered nonunique; in values: Anything[0..*];
 		return : Anything[0..*] ordered nonunique = seq->reject {in x; values->includes(x)};
-		@Lean{l="List.diff";}
+//SFS:  every element equal to one of values, not one for each (List.diff, as it was until 2026-12-31)
+		@Lean{l="fun seq values => seq.filter (fun x => !values.contains x)";}
 	}
 	function excludingAt{ in seq: Anything[0..*] ordered nonunique;
 		in startIndex: Positive[1]; in endIndex: Positive[1] default startIndex;

@@ -109,9 +109,14 @@ standard library package Transfers {
             out payload;
         }
 
+//SFS (2026-12-31):  the payload is what was taken from the source.  Nothing said so:  when a second
+//SFS:  send replaced what was in the outgoingBuffer before the first one's transfer got it, that
+//SFS:  transfer got the second payload and delivered the first.
+        private binding payloadGotten[bufNum] of [0..1] payload = [0..1] getPayloadFromSource.payload;
 
         step putPayloadToTarget[bufNum] : target.incomingBuffer.put {
-            in payload;
+//SFS (2026-12-31):  the transfer's payload.  It had no value, so nothing was put to the target.
+            in payload = Transfer::payload;
         }   
 
         // feature payloadNum: Natural [1] = size(payload);
@@ -368,20 +373,25 @@ standard library package Transfers {
         doc
         /*
          * SendPerformances are Performance that load a payload into the sender's outgoingBuffer
-         * then move it to the receiver with a MessageTransfer.
+         * then, if there is a receiver, move it there with a MessageTransfer.  A send via one of the
+         * part's own ports names none (Actions::SendAction):  the payload stays in the port's
+         * outgoingBuffer until the next send, and each interface leaving the port, if there are any,
+         * moves it with a message of its own (IPI::MessageInterface).
          */
     
         in feature payload[1];  //changed from [0..*]
         in feature sender: Occurrence[1] default this;
-        in feature receiver: Occurrence[1];
+//SFS:  [0..1] again (2026-12-31), as the standard library's;  it was [1], which no send via a port gives
+        in feature receiver: Occurrence[0..1];
+        private feature recNum : Natural[1] = size(receiver);
 
-        succession : HJB first loadOutgoingBuffer then sendTransfer;
+        succession : HJB first [1] loadOutgoingBuffer then [recNum] sendTransfer;
 
-        step loadOutgoingBuffer : sender.outgoingBuffer.put {
+        step loadOutgoingBuffer[1] : sender.outgoingBuffer.put {
             in value = payload;
         }
         
-        step sendTransfer: MessageTransfer [1] {
+        step sendTransfer: MessageTransfer [recNum] {
             feature redefines payload = SendPerformance::payload;
             end feature redefines source = sender;
             end feature redefines target = receiver;

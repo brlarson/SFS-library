@@ -155,7 +155,9 @@ interval `,,`.  To say an event occurred no later than now, use `Occurs`:  DDD's
 `exists w~Instant that w <= now and seconds(w) = seconds(now) and (Occurs(vp,w) or Occurs(vs,w))`,
 and `SINCE_V`, which replaces BLESS's `AXIOM_A_B4_V`.
 State machines for verification use `SFS library/FlatStates.sysml` (AADL/BLESS: flat states, no
-entry/do/exit). A state usage's `@Assert{k=AssertKind::stateAssertion; ...}` is what is true of the
+entry/do/exit). An `InitialState` is entered at start (`InitialSemantics`, 2026-12-31), so a
+`StateMachine` needs no `entry; then powerOn;`, which its `entryAction[0]` rules out. It has
+exactly one (`initialState [1]`), which VCgen's `check_initials` checks, as Syside does not. A state usage's `@Assert{k=AssertKind::stateAssertion; ...}` is what is true of the
 system at every instant that state is active (BLESS's state assertion).
 A `DispatchTransition` leaving a `CompleteState` has a dispatch condition as its guard,
 built from the triggers `Arrived(p)`, `Timeout((p,q), d)` and `Elapsed(transitionLinkSource, d)`
@@ -172,13 +174,28 @@ an event at `p` now, queued (`ArrivedSemantics`:  `aport@now and exists v~Item t
 I[[aport::incomingBuffer::elements,now]]`), so a dispatch on it gives `p@now`; VVI's T4/T8
 dispatch on `Arrived(s)` and take the event, `accept AadlEvent via s`, which the PA's ReduceAtomic
 reduces by `Accept` (`P -> Q`; PO.lean `reduce_accept`, `AcceptEffect`, `triple_accept_effect`). An
-action's frame (`Hoare::Frame`, `Unchanged`, `UnchangedExcept`) covers only the occurrences sharing its
-context, `Hoare::Context(a)` = `a.this` -- the part owning it, else the top-level action or state machine --
-with the features they own; state machines and actions in other parts (subparts included) may operate
-freely. A buffer object is a separate occurrence: read its contents with `I[[d::f::g,t]]` (e.g.
+action's frame (`Hoare::Frame`, `Unchanged`, `UnchangedExcept`) covers only what it is part of (`PartOf(a,o)`,
+2026-12-31) in its context, `Hoare::Context(a)` = `a.this` -- the part owning it, else the top-level action or
+state machine -- with the features they own; its own parameters and steps do change, and state machines and
+actions in other parts (subparts included) may operate freely. An assignment with no target written has
+`Hoare::TargetOf` it, the nearest thing around it that has the assigned feature. A buffer object is a separate occurrence: read its contents with `I[[d::f::g,t]]` (e.g.
 `I[[receiver::incomingBuffer::elements,t]]`, Lean `SFS.GetIn`), since `I[[d::f,t]]` is the buffer itself. An accept
 blocks:  it takes its payload with `Buffer::take`, which waits until the payload is in the buffer
-(`TakeBlocks`), where `get` and `matching` return null, the empty sequence, instead of waiting. Only transfers that are not `FlowTransfer`s (sends,
+(`TakeBlocks`), where `get` and `matching` return null, the empty sequence, instead of waiting. `get`, `take` and
+`evict` each take out one element (`RunTimeServices::removeFirst`, `removeAt`, 2026-12-31), as a queue may hold
+the same thing twice; `SequenceFunctions::excluding`, and so `remove`, leaves out every equal one. The changes
+of one buffer do not overlap (`OneAtATime`): of two at once, one waits for the other. A send's
+`receiver` is `[0..1]` (2027-01-01). A send via one of the part's own ports (`Hoare::OwnPort`, primitive:  a
+port of the part, or of an action around the send, a feature group's member included, not a subpart's) names no receiver, since the part does
+not know who receives, if anyone does: it only loads the port's `outgoingBuffer`, and is done then
+(`SendViaPortSemantics`). Each interface leaving the port, none or many, moves every payload loaded with a
+message of its own (`IPI::MessageInterface`: `move : MessageTransfer[0..*]`, between the ports, not their
+items), starting at the next tick, and `IPI::Forward`, given a port, sends on what arrives there. A data port is
+read, not accepted via, so a `DataConnection` instead sets the value of the target's item to the source's after
+each send, and a data port's delegations are bindings: the two ports have one item, and nothing is forwarded. Any other
+send names a receiver (`SendReceiverSemantics`); VCgen's `check_sends` fails on one that does neither, or both.
+A flow with ends of its own is a `Flow` even if typed `Message`, so a connection's message is not written as
+one. Only transfers that are not `FlowTransfer`s (sends,
 message connections, change signals) go through the buffers; a flow goes from the source's output
 feature to the target's input feature (`FlowPickUp`, `FlowDropOff`). Each rule's `t=` names the soundness
 theorem in `Lean4SFS/SFS.lean` ("Hoare triples over timelines"), and each semantics `@Assert`'s
@@ -270,10 +287,10 @@ Applied identically in either file type:
   nothing more, so `not (b = true)` does not otherwise give `b = false`) and, of a periodic
   thread (`Dispatch_Protocol` Periodic), its inputs frozen at the dispatch (AADL's Input_Time):
   each attribute bound to in ports' values is `I[[P::f,now]] = (I[[P::f,now]])^0`, which ties a
-  transition's guards and ifs to a history assertion's `x^0` (PO-SA's MA, `BAD(0)`).  A
-  sporadic thread's are frozen too, but `^0` is not its dispatch (its `Period` is the least
-  time between dispatches, which fall anywhere):  `I[[P::f,now]] =
-  I[[P::f,instant(seconds(now))]]`, its value at microstep 0 of now's seconds, the dispatch's.
+  transition's guards and ifs to a history assertion's `x^0` (PO-SA's MA, `BAD(0)`).  Of a
+  sporadic thread's inputs it assumes nothing (2027-01-01; before, that they were what they were at
+  microstep 0 of now's seconds, which a data connection setting them at a later microstep makes
+  false):  a part that needs its input unchanged at some time says so, as Patient_Bolus_Checker does.
   `sysml%` scopes a `#Ghost`-prefixed member as any other, but does not reject its uses.
 - `@Lean` (`Assertion::Lean`, whose `l=` names a Mathlib definition) is used in Kernel Function Library
   `.kerml` files only. It is deliberately **not** mirrored in `Assert.sysml`, having no `.sysml` usage.
@@ -309,7 +326,8 @@ Applied identically in either file type:
   (since 2026-09-24; this is what makes `GetChangeToTrue`'s `b = true` agree with `SFS.lean`).
 - **Ports and instants in formulas** (2026-11-03). Where a condition is expected -- left of `@`, or an
   operand of `and`/`or`/`not` that is not a proposition -- a port (`p~Occurrence`) is the condition that
-  an event is at it (Lean `SFS.PortEvent`: a transfer to it done, or one from it starting), and
+  an event is at it (Lean `SFS.PortEvent`: a transfer to it done, or the payload of a send via it loaded,
+  `SendAction`'s `SendEventSemantics`, 2026-12-31), and
   `and`/`or`/`not` on `Condition`s are pointwise, so BLESS's `(n or p)@t` is written as is. A value set
   where an instant is expected (right of `@`, or the instant of `I[[d::f,tau]]`) is the instant it holds
   (`SFS.instantOf`): a feature holding an instant selects the instant of evaluation,
@@ -472,19 +490,19 @@ Applied identically in either file type:
   `HasSuccessionPrecedes`. So a `do action` is written short form, `first start; then send ...;
   then assign ...; then done;` -- a short-form `then` cannot be typed `HJB`, and
   `succession : HJB first start;` is a syntax error (a typed succession needs both ends, and its
-  type is not passed on to later `then`s). Inputs arrive
-  only at microstep 0: `Domain::Arrives(p,t)` (Lean `SFS.Arrives`, primitive like `PortEvent`),
-  an input from outside the part reaching port `p` at `t`, with laws `ArrivesMicrostep`
-  (`microstep(t) = 0`) and `ArrivesPortEvent` (`p@t`); a transition's microsteps see none arrive,
-  and transfers within a part (a flow inside an effect) are not arrivals. IPI's event
+  type is not passed on to later `then`s). `Domain::Arrives(p,t)` (Lean `SFS.Arrives`, primitive like
+  `PortEvent`) is an input from outside the part reaching port `p` at `t`, with law `ArrivesPortEvent`
+  (`p@t`), at any microstep (2027-01-01; before, only at microstep 0, which an event forwarded at a
+  container's port is not):  one that arrives during a transition waits in the port's buffer until the thread
+  dispatches. What enters the system from outside does so at microstep 0. Transfers within a part (a flow inside an effect) are not arrivals. IPI's event
   connections (2026-11-30, `ItemPortInterface.sysml`'s `@Assert`s, Lean
   `SFS.EventConnectionSemantics`, `EventConnectionOutSemantics`, `EventConnectionInSemantics`,
-  Assert.lean checking each formula elaborates to it) say what their flow `move` does with an event:  an
+  Assert.lean checking each formula elaborates to it) say what their `move`s do with an event:  an
   `EventConnection` (an out port to another part's in port), each event occurring at its source
-  arrives at its target no earlier, `exists u~Instant that t <= u and Arrives(target,u)` (an
-  input, so at microstep 0:  sent at a later microstep, it arrives at a later real time); a
+  arrives at its target no earlier, `exists u~Instant that t <= u and Arrives(target,u)`; a
   delegation out (`EventConnectionOut`) carries `Occurs`, a delegation in (`EventConnectionIn`)
-  `Arrives`, at the same instant (`eventConnection_delivers` chains them).  Not derived from the
+  `Arrives`, no earlier, at the same seconds, as a `Forward` takes microsteps (`eventConnection_delivers`
+  and the two's `trans` chain them).  Not derived from the
   model:  a proof takes each connection it relies on as a hypothesis. A value set holds only an instant's seconds
   (`I[[VVI::last_beat,now]] = now` compares seconds; `instantOf` reads it back at microstep 0),
   and a port event is observed at its seconds, whatever the microstep (`portEvent_seconds`), so

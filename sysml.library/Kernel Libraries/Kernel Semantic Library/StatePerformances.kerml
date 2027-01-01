@@ -169,5 +169,9 @@ standard library package StatePerformances {
 		private succession [1] startShot then [1] transitionLinkSource.endShot;
 
 		private succession : HJB first [accNum] accept then [1] transitionLinkSource.endShot;
+//SFS:  new (2026-12-31):  the effect starts the tick after the source state ends, whether or not
+//SFS:  there is a trigger.  TransitionPerformance says only that it starts later.  So, in successive ticks:
+//SFS:  the transition starts;  it accepts its trigger, if it has one;  the source ends;  the effect.
+		private succession : HJB first [1] transitionLinkSource.endShot then [*] effect;
 	}
 }

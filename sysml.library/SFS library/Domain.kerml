@@ -135,7 +135,8 @@ library package Domain {
 //SFS:  primitive, in PortEventFn with SFS.PortEvent, its observation in real time.
 	predicate Occurs {
 		doc /* an event at port p occurs at instant t, at that microstep:  a transfer to p done at t
-		  * (it arrives), or one from p starting at t (it leaves).  p@t, the port event, observes it
+		  * (it arrives), or the payload of a send via p loaded at t (it leaves:
+		  * Actions::SendAction's SendEventSemantics).  p@t, the port event, observes it
 		  * in real time, at every microstep of its seconds; Occurs tells an event earlier in an
 		  * instant's seconds from one later in them, so a timeout counts the events that occurred
 		  * before it (FlatStates::Timeout, SFS.TimedOut), not those its own effect sends. */
@@ -148,17 +149,16 @@ library package Domain {
 		in feature t : Instant[1];
 	}
 
-//SFS new:  inputs arrive only at microstep 0 (superdense time, 2026-11-09).  Lean4SFS:
-//SFS:  SFS.Arrives, primitive like SFS.PortEvent, with its laws arrives_microstep and
-//SFS:  arrives_occurs (2026-11-17; arrives_portEvent follows).
+//SFS new (2026-11-09):  Lean4SFS:  SFS.Arrives, primitive like SFS.PortEvent, with its law
+//SFS:  arrives_occurs (2026-11-17; arrives_portEvent follows).  Until 2027-01-01 another law,
+//SFS:  ArrivesMicrostep, said that inputs arrive only at microstep 0:  no event forwarded at a
+//SFS:  container's port could, and no proof used it.
 	predicate Arrives {
 		doc /* an input arrives at port p at instant t:  a transfer from outside the part owning p,
-		  * to p, is done at t.  Inputs arrive only at microstep 0:  real time passes between them,
-		  * while a transition's microsteps see none arrive, so a thread recognizes its inputs only
-		  * when it dispatches; an input sent at a later microstep arrives at a later real time.
+		  * to p, is done at t, at any microstep.  One that arrives during a transition of the part
+		  * waits in the port's incoming buffer:  a thread recognizes its inputs only when it
+		  * dispatches.  What enters the system from outside does so at microstep 0.
 		  * Transfers within a part (a flow inside a transition's effect) are not arrivals. */
-		@Assert{n="ArrivesMicrostep"; f="<< ArrivesMicrostep : p~Occurrence, t~Instant : "+
-				"Arrives(p,t) implies microstep(t) = 0 >>"; t="arrives_microstep";}
 		@Assert{n="ArrivesPortEvent"; f="<< ArrivesPortEvent : p~Occurrence, t~Instant : "+
 				"Arrives(p,t) implies p@t >>"; t="arrives_portEvent";}
 		@Assert{n="ArrivesOccurs"; f="<< ArrivesOccurs : p~Occurrence, t~Instant : "+

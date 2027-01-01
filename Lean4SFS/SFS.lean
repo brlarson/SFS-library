@@ -2907,8 +2907,8 @@ noncomputable instance bufferOpsModel : BufferOps :=
     Classical.choose (⟨fun _ _ => False, trivial⟩ : ∃ _ : Element → TProp, True)⟩
 
 /-- KerML's `null`, as a value: the "no value" of an `Anything[0..1]` feature
-(`Buffer::get`'s own `out var value : Anything[0..1] default if isEmpty()? null
-else head(elements)`).  A designated stub element, so that `v <> null` is a real
+(what `Buffer::get` returns from an empty buffer: `if isEmpty()? null else
+head(elements)`).  A designated stub element, so that `v <> null` is a real
 claim about `v`.  Before this existed `null` was an ordinary identifier to the
 DSL and auto-bound as a fresh parameter, making `v <> null` mean "`v` differs
 from some arbitrary element" -- not vacuous in the `Sort` sense, just wrong. -/
@@ -3479,9 +3479,9 @@ actions (parallel branches between a fork and a join) are supported when disjoin
 concurrent composition (&) is (2026-12-07, `triple_fork_join`):  no branch writes a feature that
 another reads or writes, so each branch's assertions carry across the others' steps
 (`ReadsOnly`, `carry_of_readsOnly`);  branches sharing features are not.  An action's frame
-(`Frame`, `Unchanged`, `UnchangedExcept`) is the occurrences sharing its context, `Context a`
+(`Frame`, `Unchanged`, `UnchangedExcept`) is what it is part of in its context, `Context a`
 (KerML `this`):  the part owning it, or else the top-level action or state machine it belongs to,
-with the actions and state machines it performs; state machines and actions in other parts may
+with the actions and state machines around it; state machines and actions in other parts may
 operate freely.
 
 Each `triple_*` theorem below is the soundness of one reduction rule: its non-`Triple`
@@ -3512,25 +3512,41 @@ export ContextFn (Context)
 noncomputable instance contextModel : ContextFn :=
   ⟨Classical.choose (⟨fun a => a, trivial⟩ : ∃ _ : Occurrence → Occurrence, True)⟩
 
-/-- During `a`, no feature changes value of any occurrence sharing `a`'s context (`Context a`,
-KerML `this`):  the context itself and the actions and state machines it performs, including
-features they own.  The features of occurrences in other contexts -- other parts, subparts
-included, and buffer objects -- may change freely. -/
+/-- `RunTimeServices.kerml`'s `changes`:  `a` is one of the performances that change what buffer `b`
+holds (its puts, gets, evictions, and removals by take).  Primitive, like `HasSuccession`:  which
+steps a buffer has is the library's structure. -/
+class BufferChangeFn where
+  IsChangeOf : Occurrence → Occurrence → Prop
+export BufferChangeFn (IsChangeOf)
+noncomputable instance bufferChangeModel : BufferChangeFn :=
+  Classical.choice ⟨⟨fun _ _ => False⟩⟩
+
+/-- `RunTimeServices::Buffer`'s `OneAtATime`:  the changes of one buffer do not overlap. -/
+def OneAtATime (self : Occurrence) : Prop :=
+  ∀ a : Occurrence, IsChangeOf a self → ∀ b : Occurrence, IsChangeOf b self →
+    a = b ∨ precedes a b ∨ precedes b a
+
+/-- During `a`, no feature changes value of what `a` is part of in its context (`Context a`, KerML
+`this`):  the context itself and the actions and state machines around `a`, including features
+they own.  `a`'s own parameters and the steps it is made of do change (2026-12-31:  until then they
+were covered, so no send, accept or assignment could satisfy it), and the features of other actions
+going on meanwhile, and of occurrences in other contexts -- other parts, subparts included, and
+buffer objects -- may. -/
 def Unchanged (a : Occurrence) : Prop :=
-  ∀ (o : Occurrence) (g : Element), Context o = Context a →
+  ∀ (o : Occurrence) (g : Element), Context o = Context a ∧ PartOf a o →
     Get o g (effectiveEnd a) = Get o g (birth a)
 
 /-- `Unchanged` except for `x` and its parts (`PartOf`):  the frame of terminating `x`, which ends
 it and, with it, the suboccurrences still in it (`Occurrences.kerml`'s `suboccurrencesEnd`).
 `destroy` takes `x` out of no group, so no other feature changes. -/
 def UnchangedExcept (a x : Occurrence) : Prop :=
-  ∀ (o : Occurrence) (g : Element), Context o = Context a ∧ ¬ (o = x ∨ PartOf o x) →
+  ∀ (o : Occurrence) (g : Element), Context o = Context a ∧ ¬ (o = x ∨ PartOf o x) ∧ PartOf a o →
     Get o g (effectiveEnd a) = Get o g (birth a)
 
-/-- During `a`, no feature of an occurrence sharing `a`'s context changes value except feature
+/-- During `a`, no feature of what `a` is part of in its context changes value except feature
 `f` of `d` (the frame of an assignment).  Occurrences in other contexts may change freely. -/
 def Frame (a d : Occurrence) (f : Element) : Prop :=
-  ∀ (o : Occurrence) (g : Element), Context o = Context a ∧ ¬ (o = d ∧ g = f) →
+  ∀ (o : Occurrence) (g : Element), Context o = Context a ∧ ¬ (o = d ∧ g = f) ∧ PartOf a o →
     Get o g (effectiveEnd a) = Get o g (birth a)
 
 /-- Immediate succession `first a then b`:  `b` starts at the tick `next` after `a` is done,
@@ -3568,6 +3584,21 @@ unfolding -- `tauto`'s, `unfold_projs`' -- would otherwise read `EventPortAssert
 from a port's guaranty). -/
 noncomputable instance eventPortAssertionModel : EventPortAssertionFn :=
   Classical.choice ⟨⟨fun _ _ => False⟩⟩
+
+/-- `Hoare::OwnPort` (2027-01-01):  `p` is a port of something `a` is in, the part `a` is performed by
+or an action around it, a feature group's members included, but not a port of a subpart.  A send via it names no receiver
+(`SendReceiverSemantics`) and is done when its payload is loaded (`SendViaPortSemantics`).  Primitive, like
+`HasSuccession`:  read from the model.  Its law:  it is part of that context (`ownPort_partOf`). -/
+class OwnPortFn where
+  OwnPort : Occurrence → Occurrence → Prop
+  ownPort_partOf : ∀ {p a : Occurrence}, OwnPort p a → PartOf p (Context a)
+export OwnPortFn (OwnPort ownPort_partOf)
+/-- Opaque, as `eventPortAssertionModel`:  a proof can use only the class's law. -/
+noncomputable instance ownPortModel : OwnPortFn :=
+  Classical.choice ⟨⟨fun _ _ => False, fun h => h.elim⟩⟩
+
+/-- `FlatStates::InitialState`'s `InitialSemantics` (2026-12-31):  it is entered at `start`. -/
+def InitialSemantics (s : Occurrence) : Prop := birth s = start
 
 /-- `FlatStates`' `EffectImmediate`:  every succession `s` owns is immediate. -/
 def EffectImmediate (s : Occurrence) : Prop :=
@@ -3780,13 +3811,15 @@ theorem triple_atomic {P Q : Condition} {a : Occurrence} {S : Prop}
 (the action definition's semantics `@Assert`, named the same), so that each rule's `t=` names a
 theorem whose statement is that rule. -/
 
-/-- `SendAction`'s semantics:  when `a` is done, the payload is held in the sender's own
-`outgoingBuffer` (its `element`), as BLESS's port output `p!(e)` leaves `e` on the port, and
-nothing in its context (`Context a`) has changed.  Nothing is said of the receiver:  it is
+/-- `SendAction`'s semantics:  when its `loadOutgoingBuffer`, `load`, is done, the payload is held in
+the sender's own `outgoingBuffer` (its `element`), as BLESS's port output `p!(e)` leaves `e` on the
+port, and when `a` is done nothing in its context (`Context a`) has changed.  Not "when `a` is done" of
+both (2026-12-31):  a send to a receiver is done when its transfer is, and another send may have
+replaced the payload in the buffer by then.  Nothing is said of the receiver:  it is
 usually another part, which may already have taken the payload out of its `incomingBuffer`. -/
-def SendSemantics (a sender : Occurrence) (outgoingBuffer element : Element) (payload : Item) :
-    Prop :=
-  payload ∈ GetIn sender outgoingBuffer element (effectiveEnd a) ∧ Unchanged a
+def SendSemantics (a load sender : Occurrence) (outgoingBuffer element : Element)
+    (payload : Item) : Prop :=
+  payload ∈ GetIn sender outgoingBuffer element (effectiveEnd load) ∧ Unchanged a
 
 /-- `AcceptMessageAction`'s semantics:  at some instant while `a` is performed -- after any
 wait -- the payload is among the contents (`elements`) of the receiver's `incomingBuffer`, and
@@ -3809,9 +3842,9 @@ def AssignmentSemantics (a target : Occurrence) (f : Element) (replacementValues
   Get target f (effectiveEnd a) = replacementValues ∧ Frame a target f
 
 /-- Rule `Send`:  `<<P>> send payload to receiver <<Q>>` reduces to `P ∧ SendSemantics → Q`. -/
-theorem triple_send {P Q : Condition} {a sender : Occurrence} {outgoingBuffer element : Element}
-    {payload : Item} (hsem : SendSemantics a sender outgoingBuffer element payload)
-    (h : P (birth a) ∧ SendSemantics a sender outgoingBuffer element payload →
+theorem triple_send {P Q : Condition} {a load sender : Occurrence} {outgoingBuffer element : Element}
+    {payload : Item} (hsem : SendSemantics a load sender outgoingBuffer element payload)
+    (h : P (birth a) ∧ SendSemantics a load sender outgoingBuffer element payload →
       Q (effectiveEnd a)) :
     Triple P a Q :=
   triple_atomic hsem h
@@ -3820,11 +3853,11 @@ theorem triple_send {P Q : Condition} {a sender : Occurrence} {outgoingBuffer el
 (`EventPortAssertion`) reduces as `Send` does, and besides its precondition must imply `M`, BLESS's
 port output `<<A>> -> <<M(p)>>`.  That premise is what a receiver relies on, not what the triple
 needs, so the triple's soundness is `triple_send`'s. -/
-theorem triple_send_event_port {P Q M : Condition} {a sender : Occurrence}
+theorem triple_send_event_port {P Q M : Condition} {a load sender : Occurrence}
     {outgoingBuffer element : Element} {payload : Item}
     (_hport : EventPortAssertion sender M) (_hpm : ∀ t, P t → M t)
-    (hsem : SendSemantics a sender outgoingBuffer element payload)
-    (h : P (birth a) ∧ SendSemantics a sender outgoingBuffer element payload →
+    (hsem : SendSemantics a load sender outgoingBuffer element payload)
+    (h : P (birth a) ∧ SendSemantics a load sender outgoingBuffer element payload →
       Q (effectiveEnd a)) :
     Triple P a Q :=
   triple_send hsem h
@@ -3851,14 +3884,15 @@ formula (`v~Values`). -/
 abbrev Values := Set Item
 
 /-- BLESS's substitution `Q|^{d::f}_v`, read over timelines:  `Q` holds at every instant at which
-the occurrences sharing `a`'s context have their values at `t`, except that `d::f` is `v`.  For an
+what `a` is part of in its context has its values at `t`, except that `d::f` is `v`.  For an
 assignment `a` of `v` to `d::f` it is the weakest precondition `WP(d::f := v, Q)`:  true when `a`
 starts, it guarantees `Q` when `a` is done (`subst_wp`).  A `Condition` is any proposition about an
 instant, so `Q` cannot be rewritten syntactically; instead `Q` is evaluated at the instant whose
 state is the substituted one, which for a performed assignment is the instant it is done. -/
 def Subst (Q : Condition) (a d : Occurrence) (f : Element) (v : Values) (t : Time) : Prop :=
   ∀ t2 : Time, (∀ (o : Occurrence) (g : Element), Context o = Context a →
-    ((o = d ∧ g = f) → Get o g t2 = v) ∧ (¬ (o = d ∧ g = f) → Get o g t2 = Get o g t)) → Q t2
+    ((o = d ∧ g = f) → Get o g t2 = v) ∧
+    (¬ (o = d ∧ g = f) ∧ PartOf a o → Get o g t2 = Get o g t)) → Q t2
 
 /-- The substitution is a precondition for `Q`:  with `AssignmentSemantics`, `Subst` at `a`'s start
 gives `Q` when `a` is done, i.e. `Subst Q ⊆ WP a Q`. -/
@@ -3934,7 +3968,8 @@ def TransitionTriggered (acceptedMessage accepter : Occurrence) : Prop :=
 /-- A transition `accept ... if G do eff` (`TransitionPerformances.kerml`:  trigger, then
 guard, then accept, then effect):  taken only when its guard `G` holds, evaluated
 instantaneously when it starts; the accepter starts the tick after (`guard then accept`, `HJB`),
-and the effect the tick after the accepter is done (`accept then effect`, `HJB`). -/
+and the effect after the accepter is done (`accept then effect`;  a state transition's source
+state ends between the two, in successive ticks, since 2026-12-31). -/
 theorem triple_transition {P P₁ R Q G : Condition} {a acc eff : Occurrence}
     (hsem : TransitionSemantics G a eff)
     (h₁ : ∀ t, P t ∧ G t → P₁ t) (hc₀ : CarryTest P₁ a acc) (h₂ : Triple P₁ acc R)
@@ -4169,8 +4204,8 @@ until `t`:  BLESS's `not (exists u~time in tops,,now that D@u)`. -/
 def NoneSince (D : Condition) (s : Occurrence) (t : Time) : Prop :=
   ∀ u : Time, (birth s).val ≤ u.val → u.val < t.val → ¬ D u
 
-/-- An event at port `p` at `u`:  a transfer to `p` done at `u` (it arrives), or one from `p`
-starting at `u` (it leaves).  `FlatStates::Timeout`'s doc states what it is.  BLESS's `p@u` for a
+/-- An event at port `p` at `u`:  a transfer to `p` done at `u` (it arrives), or a send via `p`
+done at `u` (it leaves, `SendEventSemantics`).  `FlatStates::Timeout`'s doc states what it is.  BLESS's `p@u` for a
 port named in a `timeout`.  A hypothesis (2026-12-09), not a model:  every declaration from here
 to the end of the section `PortEvents` takes `[PortEventFn]`, so a theorem about port events
 holds for every model of them that satisfies these laws (`portEventFn_nonempty`:  there is one). -/
@@ -4221,24 +4256,23 @@ theorem portEvent_microstep {a b : Occurrence} (h : Microstep a b) (p : Occurren
     PortEvent p (effectiveEnd a) ↔ PortEvent p (birth b) := portEvent_seconds h
 
 /-- `Domain::Arrives` (superdense time, 2026-11-09):  an input arrives at port `p` at `u` -- a
-transfer from outside the part owning `p`, to `p`, is done at `u`.  Inputs arrive only at
-microstep 0 (`arrives_microstep`):  real time passes between them, while a transition's microsteps
-(`Negligible`) see none arrive, so a thread recognizes its inputs only when it dispatches.  An
-input sent at a later microstep arrives at a later real time.  An arrival occurs at `p` when it
-arrives (`arrives_occurs`, 2026-11-17), so it is an event at `p` (`arrives_portEvent`).  Opaque, like `PortEvent`:  which transfers are inputs is not derived from
+transfer from outside the part owning `p`, to `p`, is done at `u`, at any microstep.  (2027-01-01:  until
+then only at microstep 0, so that none arrived during a transition;  but one that does waits in the
+port's buffer, as a thread recognizes its inputs only when it dispatches, and an event sent or forwarded
+within the system takes microsteps.  What enters the system from outside does so at microstep 0.)  An
+arrival occurs at `p` when it arrives (`arrives_occurs`, 2026-11-17), so it is an event at `p` (`arrives_portEvent`).  Opaque, like `PortEvent`:  which transfers are inputs is not derived from
 the model's connections.  A hypothesis, as `PortEventFn` is (2026-12-09):  every declaration to the
 end of the section `PortEvents` takes `[ArrivalFn]` (`arrivalFn_nonempty`:  there is a model).  Transfers within a part -- a flow inside a transition's effect -- are
 not arrivals and may end at any microstep. -/
 class ArrivalFn where
   Arrives : Occurrence → Time → Prop
-  arrives_microstep : ∀ {p : Occurrence} {u : Time}, Arrives p u → microstep u = 0
   arrives_occurs : ∀ {p : Occurrence} {u : Time}, Arrives p u → Occurs p u
-export ArrivalFn (Arrives arrives_microstep arrives_occurs)
+export ArrivalFn (Arrives arrives_occurs)
 /-- `ArrivalFn`'s laws are consistent, in every model of port events:  no inputs arrive.  A theorem,
 not an instance (2026-12-09; it was the opaque instance `arrivalModel`):  a definitional unfolding
 of this witness would read `Arrives = False` and prove anything from an arrival. -/
 theorem arrivalFn_nonempty : Nonempty ArrivalFn :=
-  ⟨⟨fun _ _ => False, fun h => h.elim, fun h => h.elim⟩⟩
+  ⟨⟨fun _ _ => False, fun h => h.elim⟩⟩
 
 variable [ArrivalFn]
 
@@ -4246,44 +4280,78 @@ variable [ArrivalFn]
 theorem arrives_portEvent {p : Occurrence} {u : Time} (h : Arrives p u) : PortEvent p u :=
   occurs_portEvent (arrives_occurs h)
 
-/-- An input arriving at the seconds of `u` arrives at the first instant at those seconds. -/
-theorem arrives_instant {p : Occurrence} {u : Time} (h : Arrives p u) :
-    instant (seconds u) = u :=
-  instant_seconds u (arrives_microstep h)
-
 /-! ### Event connections (`ItemPortInterface.sysml`, 2026-11-30)
 
-IPI's event connections between ports, each with a flow `move : Message` transferring the event
-sent at its source to its target:  what they do with it.  Not derived from the model's
+IPI's event connections between ports, each transferring every event sent via its source to its
+target, by a message of its own (`IPI::MessageInterface`'s `move`):  what they do with it.  Not derived from the model's
 connections:  a proof takes each connection it relies on as a hypothesis. -/
 
 /-- `IPI::EventConnection` (`EventConnectionSemantics`):  an `out` event port connected to an
 `in` event port of another part.  Each event occurring at the source arrives at the target no
-earlier -- an input to the part owning the target, so at microstep 0 (`arrives_microstep`):  sent
-at a later microstep of a transition, it arrives at a later real time. -/
+earlier. -/
 def EventConnectionSemantics (source target : Occurrence) : Prop :=
   ∀ t : Time, Occurs source t → ∃ u : Time, t ≤ u ∧ Arrives target u
 
 /-- `IPI::EventConnectionOut` (`EventConnectionOutSemantics`):  an `out` event port of a contained
 part delegated to an `out` event port of its container.  Each event occurring at the source
-occurs at the target, at the same instant. -/
+occurs at the target, no earlier, at the same seconds:  the container's `Forward` takes microsteps. -/
 def EventConnectionOutSemantics (source target : Occurrence) : Prop :=
-  ∀ t : Time, Occurs source t → Occurs target t
+  ∀ t : Time, Occurs source t → ∃ u : Time, t ≤ u ∧ seconds u = seconds t ∧ Occurs target u
 
 /-- `IPI::EventConnectionIn` (`EventConnectionInSemantics`):  an `in` event port of a containing
 part delegated to an `in` event port of a contained part.  Each event arriving at the source
-arrives at the target, at the same instant -- an input to the contained part too. -/
+arrives at the target, no earlier, at the same seconds -- an input to the contained part too. -/
 def EventConnectionInSemantics (source target : Occurrence) : Prop :=
-  ∀ t : Time, Arrives source t → Arrives target t
+  ∀ t : Time, Arrives source t → ∃ u : Time, t ≤ u ∧ seconds u = seconds t ∧ Arrives target u
+
+/-- Delegations out, one after another, are as one. -/
+theorem EventConnectionOutSemantics.trans {p q r : Occurrence} (h₁ : EventConnectionOutSemantics p q)
+    (h₂ : EventConnectionOutSemantics q r) : EventConnectionOutSemantics p r := fun t h =>
+  let ⟨u, hu, hs, ho⟩ := h₁ t h
+  let ⟨v, hv, hs', ho'⟩ := h₂ u ho
+  ⟨v, hu.trans hv, hs'.trans hs, ho'⟩
+
+/-- Delegations in, one after another, are as one. -/
+theorem EventConnectionInSemantics.trans {p q r : Occurrence} (h₁ : EventConnectionInSemantics p q)
+    (h₂ : EventConnectionInSemantics q r) : EventConnectionInSemantics p r := fun t h =>
+  let ⟨u, hu, hs, ho⟩ := h₁ t h
+  let ⟨v, hv, hs', ho'⟩ := h₂ u ho
+  ⟨v, hu.trans hv, hs'.trans hs, ho'⟩
+
+/-- `SendAction`'s `SendEventSemantics` (2026-12-31):  a send via an event port `sender`, whose
+assertion is `M`, is an event at it, which occurs when the send's `loadOutgoingBuffer`, `load`, is
+done:  the port then holds the payload (`SendSemantics`). -/
+def SendEventSemantics (load sender : Occurrence) (M : Condition) : Prop :=
+  EventPortAssertion sender M → Occurs sender (effectiveEnd load)
+
+/-- `SendAction`'s `SendReceiverSemantics` (2027-01-01):  a send `a` names a receiver, unless its
+`sender` is one of the part's own ports:  the part does not know who receives, if anyone does. -/
+def SendReceiverSemantics (a sender : Occurrence) (receiver : Element) : Prop :=
+  (∃ r : Item, r ∈ Get a receiver (birth a)) ↔ ¬ OwnPort sender a
+
+/-- `SendAction`'s `SendViaPortSemantics` (2027-01-01):  a send `a` via one of the part's own ports,
+`sender`, is done when its `loadOutgoingBuffer`, `load`, is:  moving the payload on is the interfaces',
+any number of them (`IPI::MessageInterface`). -/
+def SendViaPortSemantics (a load sender : Occurrence) : Prop :=
+  OwnPort sender a → effectiveEnd a = effectiveEnd load
+
+/-- What the SFS Proof Assistant's port output takes of a send `a` via the part's own event port
+(`PO.lean`'s `SendAssign`, `reduce_send_event_port`):  the event occurs when `a` is done. -/
+theorem send_event_occurs {a load sender : Occurrence} {M : Condition}
+    (hsem : SendEventSemantics load sender M) (hvia : SendViaPortSemantics a load sender)
+    (hM : EventPortAssertion sender M) (hown : OwnPort sender a) : Occurs sender (effectiveEnd a) :=
+  hvia hown ▸ hsem hM
 
 /-- An event sent out of a part through delegations out (`EventConnectionOut`s), a connection
 (`EventConnection`) and delegations in (`EventConnectionIn`s) arrives at the last port no earlier
 than it was sent. -/
-theorem eventConnection_delivers {p q r s : Occurrence} (hout : ∀ t, Occurs p t → Occurs q t)
-    (hc : EventConnectionSemantics q r) (hin : ∀ t, Arrives r t → Arrives s t) {t : Time}
+theorem eventConnection_delivers {p q r s : Occurrence} (hout : EventConnectionOutSemantics p q)
+    (hc : EventConnectionSemantics q r) (hin : EventConnectionInSemantics r s) {t : Time}
     (h : Occurs p t) : ∃ u : Time, t ≤ u ∧ Arrives s u :=
-  let ⟨u, hu, ha⟩ := hc t (hout t h)
-  ⟨u, hu, hin u ha⟩
+  let ⟨a, hta, _, ha⟩ := hout t h
+  let ⟨b, hab, hb⟩ := hc a ha
+  let ⟨c, hbc, _, hc'⟩ := hin b hb
+  ⟨c, (hta.trans hab).trans hbc, hc'⟩
 
 /-- BLESS's `timeout (p q) d` at `t`:  the latest event at any of the ports `ps` was `d` ago,
 `(p or q)@(t-d)`, and none has occurred since, up to and including `t` (2026-11-17):  no `Occurs`

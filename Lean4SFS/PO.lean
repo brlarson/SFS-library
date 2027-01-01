@@ -262,7 +262,8 @@ theorem reduce_if_then_else {P PT PE Q G : Condition} {a th el : Occurrence}
 `P -> M` and `P and port@now and Occurs(port,now) -> Q` give `<<P>> a <<Q>>`, and `M` when the
 send starts:  what a receiver relies on.  The send's semantics, as its proof uses them:  `P` holds
 across it (it takes microsteps and changes nothing in its context, `Unchanged`), and its event at
-`port` occurs when it is done (`Occurs`, 2026-11-17; so it is `port@now` then too). -/
+`port` occurs when it is done (`Occurs`, 2026-11-17; so it is `port@now` then too):  a send via the
+part's own port is done when its payload is loaded (`SFS.send_event_occurs`). -/
 theorem reduce_send_event_port [PortEventFn] {P Q M : Condition} {a port : Occurrence}
     (hacross : P (birth a) → P (effectiveEnd a)) (hev : Occurs port (effectiveEnd a))
     (hM : Imp P M) (hQ : Imp (Cand P (fun t => PortEvent port t ∧ Occurs port t)) Q) :

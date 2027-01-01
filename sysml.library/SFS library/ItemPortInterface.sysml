@@ -13,7 +13,8 @@ package IPI {
 
 //  public import AADL::*;
   private import Interfaces::BinaryInterface;
-  private import Flows::Message;
+  private import Transfers::MessageTransfer;
+  private import Occurrences::HJB;
 //  private import Assertion::Assert;
   private import Assert::*;  //SFS (2026-11-30):  the event connections' semantics
 
@@ -92,14 +93,36 @@ package IPI {
 
 // Interfaces
 
-  interface def EventConnection :> BinaryInterface {
+  abstract interface def MessageInterface :> BinaryInterface {
+    doc
+    /*
+     * an interface between two ports that moves every payload sent via its source to its target,
+     * each by a message of its own:  from the source's outgoing buffer, starting at the tick after the
+     * payload is loaded, before another can replace it, to the target's incoming buffer
+     * the part sending does not know of it:  any number of interfaces may leave a port, each
+     * moving all that is sent via it (a multicast, of what is Virtual), or none, when what is
+     * sent disappears, as at a port connected to nothing in AADL
+     * SFS (2027-01-01):  the message is between the ports, not their items (itm), since it is a
+     * port that is sent and accepted via;  there was one 'move' in each interface, and nothing
+     * said when, or how often, it is performed
+     * it is an action typed MessageTransfer, as SendPerformance's sendTransfer is, not 'flow move :
+     * Message':  a flow with ends of its own is a Flow, whatever its type (SysML 8.3.16.3,
+     * checkFlowUsageFlowSpecialization), and a Flow does not use the buffers (Transfers::Transfer)
+     */
+    action move : MessageTransfer[0..*] {
+        end :>> source ::> MessageInterface::source;
+        end :>> target ::> MessageInterface::target;
+      }
+    // each payload loaded is followed by exactly one move, and each move follows one
+    succession moveEach : HJB first [1] source.outgoingBuffer.put then [1] move;
+  }
+
+  interface def EventConnection :> MessageInterface {
     doc
     /*
      * use EventConnection to connect an 'out' event port to an 'in' event port
-     * 'move' performs message transfer from source to target, immediately
-     * 'move' is invoked by the sender (source)
-     * each event sent at source arrives at target no earlier, at microstep 0 (Domain::Arrives):
-     * an input to the part owning target, so one sent at a later microstep arrives later
+     * 'move' performs message transfer from source to target, immediately (MessageInterface)
+     * each event sent at source arrives at target no earlier (Domain::Arrives)
      */
     end source : EventPort :>> source;
     end target : '~EventPort' :>> target; 
@@ -109,18 +132,15 @@ package IPI {
       f="<< EventConnectionSemantics : source,target~Occurrence : forall t~Instant are "+
         "Occurs(source,t) implies (exists u~Instant that t <= u and Arrives(target,u)) >>";
       t="EventConnectionSemantics";}
-    flow move : Message {
-        end occurrence source : AadlEvent ::> source.itm;
-        end occurrence target : AadlEvent ::> target.itm;
-      }
   }
 
-  interface def EventConnectionOut :> BinaryInterface {
+  interface def EventConnectionOut :> MessageInterface {
     doc
     /*
      * use EventConnectionOut to connect an 'out' event port of a contained part
      * to an 'out' event port of the containing part
-     * each event occurring at source occurs at target, at the same instant
+     * each event occurring at source occurs at target, no earlier, at the same seconds:  the
+     * containing part's Forward takes microsteps
      */
     end source : EventPort :>> source;
     end target : EventPort :>> target; 
@@ -128,20 +148,18 @@ package IPI {
     //SFS (2026-11-30):  what it does with its event (Lean SFS.EventConnectionOutSemantics)
     @Assert{n="EventConnectionOutSemantics";
       f="<< EventConnectionOutSemantics : source,target~Occurrence : forall t~Instant are "+
-        "Occurs(source,t) implies Occurs(target,t) >>";
+        "Occurs(source,t) implies (exists u~Instant that t <= u and seconds(u) = seconds(t) and "+
+        "Occurs(target,u)) >>";
       t="EventConnectionOutSemantics";}
-    flow move : Message {
-        end occurrence source : AadlEvent ::> source.itm;
-        end occurrence target : AadlEvent ::> target.itm;
-      }
   }
 
-  interface def EventConnectionIn :> BinaryInterface {
+  interface def EventConnectionIn :> MessageInterface {
     doc
     /*
      * use EventConnectionIn to connect an 'in' event port of a containing part
      * to an 'in' event port of the contained part
-     * each event arriving at source arrives at target, at the same instant
+     * each event arriving at source arrives at target, no earlier, at the same seconds:  the
+     * containing part's Forward takes microsteps
      */
     end source : '~EventPort' :>> source;
     end target : '~EventPort' :>> target; 
@@ -149,28 +167,34 @@ package IPI {
     //SFS (2026-11-30):  what it does with its event (Lean SFS.EventConnectionInSemantics)
     @Assert{n="EventConnectionInSemantics";
       f="<< EventConnectionInSemantics : source,target~Occurrence : forall t~Instant are "+
-        "Arrives(source,t) implies Arrives(target,t) >>";
+        "Arrives(source,t) implies (exists u~Instant that t <= u and seconds(u) = seconds(t) and "+
+        "Arrives(target,u)) >>";
       t="EventConnectionInSemantics";}
-    flow move : Message {
-        end occurrence source : AadlEvent ::> source.itm;
-        end occurrence target : AadlEvent ::> target.itm;
-      }
   }
 
   interface def DataConnection :> BinaryInterface {
     doc
     /*
      * use DataConnection to connect an 'out' data port to an 'in' data port
-     * DataConnection is used to read a value at will
-     * 'move' performs message transfer from source to target
+     * DataConnection is used to read a value at will:  the target's item has the value last sent
+     * 'move' sets the value of the target's item to that of the source's, after each send via source,
+     * starting at the next tick;  as with a MessageInterface, any number may leave a port, or none
+     * SFS (2027-01-01):  it was a message, which put the item in the target's incoming buffer, where
+     * nothing takes it, since a data port is read, not accepted via;  it is the value that is set, not
+     * the item, so what the source's part assigns to its own item is not seen until it is sent
      */
     end source : DataPort :>> source;
     end target : '~DataPort' :>> target; 
-    
-    flow move : Message {
-        end occurrence source : AadlData ::> source.itm;
-        end occurrence target : AadlData ::> target.itm;
-      }
+
+    action move[0..*] {
+      // what was sent:  read when move starts, before anything can be assigned after the send
+      attribute sent : Base::DataValue := DataConnection::source.itm.value;
+      action setItem assign DataConnection::target.itm.value := sent;
+      succession : HJB first start then setItem;
+      succession : HJB first setItem then done;
+    }
+    // each send via source is followed by exactly one move, and each move follows one
+    succession moveEach : HJB first [1] source.outgoingBuffer.put then [1] move;
   }
 
   interface def DataConnectionOut :> BinaryInterface {
@@ -178,14 +202,14 @@ package IPI {
     /*
      * use DataConnectionOut to connect an 'out' data port of a contained part
      * to an 'out' data port of a containing part
+     * the container's port is the contained part's, seen from outside:  they have the same item, and
+     * what is sent via one is sent via the other, so nothing is forwarded (2027-01-01)
      */
     end source : DataPort :>> source;
     end target : DataPort :>> target; 
-    
-    flow move : Message {
-        end occurrence source : AadlData ::> source.itm;
-        end occurrence target : AadlData ::> target.itm;
-      }
+
+    binding sameItem bind target.itm = source.itm;
+    binding sameSends bind target.outgoingBuffer = source.outgoingBuffer;
   }
 
   interface def DataConnectionIn :> BinaryInterface {
@@ -193,17 +217,16 @@ package IPI {
     /*
      * use DataConnectionIn to connect an 'in' data port of a containing part
      * to an 'in' data port of a contained part
+     * the contained part's port is the container's, seen from inside:  they have the same item, so
+     * nothing is forwarded (2027-01-01)
      */
     end source : '~DataPort' :>> source;
     end target : '~DataPort' :>> target; 
-    
-    flow move : Message {
-        end occurrence source : AadlData ::> source.itm;
-        end occurrence target : AadlData ::> target.itm;
-      }
+
+    binding sameItem bind target.itm = source.itm;
   }
 
-  interface def EventDataConnection :> BinaryInterface {
+  interface def EventDataConnection :> MessageInterface {
     doc
     /*
      * use EventDataConnection to connect an 'out' event-data port to an 'in' event-data port
@@ -211,14 +234,9 @@ package IPI {
      */
     end source : EventDataPort :>> source;
     end target : ~EventDataPort :>> target; 
-    
-    flow move : Message {
-        end occurrence source : AadlEventData ::> source.itm;
-        end occurrence target : AadlEventData ::> target.itm;
-      }
   }
 
-  interface def EventDataConnectionOut :> BinaryInterface {
+  interface def EventDataConnectionOut :> MessageInterface {
     doc
     /*
      * use EventDataConnectionOut to connect an 'out' event-data port of a contained part
@@ -226,14 +244,9 @@ package IPI {
      */
     end source : EventDataPort :>> source;
     end target : EventDataPort :>> target; 
-    
-    flow move : Message {
-        end occurrence source : AadlEventData ::> source.itm;
-        end occurrence target : AadlEventData ::> target.itm;
-      }
   }
 
-  interface def EventDataConnectionIn :> BinaryInterface {
+  interface def EventDataConnectionIn :> MessageInterface {
     doc
     /*
      * use EventDataConnectionin to connect an 'in' event-data port of a containing part
@@ -241,11 +254,6 @@ package IPI {
      */
     end source : '~EventDataPort' :>> source;
     end target : '~EventDataPort' :>> target; 
-    
-    flow move : Message {
-        end occurrence source : AadlEventData ::> source.itm;
-        end occurrence target : AadlEventData ::> target.itm;
-      }
   }
 
   interface def FeatureGroupConnection :> BinaryInterface {
@@ -253,11 +261,11 @@ package IPI {
     /*
      * use FeatureGroupConnection to connect a feature group to its conjugate
      *
-     * must add "flow moveX : Message" for each item in the feature group
+     * must add an interface for each port in the feature group, in its own direction:
+     * "interface x : EventConnection connect source.x to target.x;"
      */
     end source : FeatureGroup :>> source;
-    end target : ~FeatureGroup :>> target; 
-    
+    end target : ~FeatureGroup :>> target;
   }
 
 // Forwarding
@@ -265,18 +273,19 @@ package IPI {
   action def Forward {
     doc
     /*
-     * use Forward, an action of a part, at each of its ports with connections on both sides:
+     * use Forward, an action of a part, at each of its event and event data ports with connections on
+     * both sides (a data port needs none:  its delegations are bindings):
      * a delegation inside the part and a connection outside it, up or down the hierarchy (an
-     * 'in' port delegated in, an 'out' port delegated out);  port_item is the port's item, itm
-     * (a feature group's member's, for a feature group)
+     * 'in' port delegated in, an 'out' port delegated out);  port_item is the port (each of a
+     * feature group's members has its own Forward), not its item, itm (2027-01-01)
      * each item a connection's 'move' brings to port_item, into its incoming buffer, Forward
-     * accepts and sends on through port_item, from its outgoing buffer, where the connection on
-     * the other side moves it on;  without it, the item stays at the port, where nothing of the
-     * part's takes it
+     * accepts and sends on via port_item, from its outgoing buffer, where the connections on
+     * the other side, one or more, move it on;  without it, the item stays at the port, where
+     * nothing of the part's takes it
      * SFS (2026-12-15):  a port cannot own an action (its usages other than ports are
      * referential), so the part owning the port does the forwarding
      */
-    in item port_item;
+    in port port_item;
     first start then again;
     merge again;
     then action receive accept received : Base::Anything via port_item;

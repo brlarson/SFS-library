@@ -87,24 +87,33 @@ library package Hoare {
     doc /* the context of a, a.this (Occurrences::Occurrence::this):  the part owning a, if
       * there is one (Parts::Part::ownedActions::this), otherwise the top-level action or state
       * machine a is a subperformance of (Performances::Performance::subperformances::this),
-      * otherwise a itself.  Frame and Unchanged constrain only the occurrences that share a's
+      * otherwise a itself.  Frame and Unchanged constrain only occurrences that share a's
       * context:  state machines and actions in other parts may operate freely. */
     in a : Occurrence[1];
     return : Occurrence[1];
     a.this
   }
 
+  function TargetOf {
+    doc /* the target of assignment a when none is written:  the nearest occurrence around a that
+      * has the feature a assigns -- the action a is in, or else what that action is in, and so
+      * on out to the part.  Primitive, like HasSuccession:  read from the model. */
+    in a : Occurrence[1];
+    return : Occurrence[1];
+  }
+
   predicate Subst {
     doc /* BLESS's substitution Q|^{d::f}_v, the weakest precondition of an assignment
-      * d::f := v for Q:  Q holds at every instant at which the occurrences sharing a's context
-      * have their values at t, except that d::f is v.  A Condition is any proposition about an
+      * d::f := v for Q:  Q holds at every instant at which what a is part of in its context
+      * has its values at t, except that d::f is v.  A Condition is any proposition about an
       * instant, so Q is not rewritten syntactically; it is evaluated at the instant whose state
       * is the substituted one, which for a performed assignment is the instant it is done
       * (Lean:  subst_wp). */
     @Assert{n="Subst"; f="<<Subst : Q~Condition, a~Occurrence, d~Occurrence, f~AFeature,"+
       " v~Values, t~Instant : forall t2~Instant are (forall o~Occurrence, g~AFeature are"+
       " Context(o) = Context(a) implies ((o = d and g = f) implies I[[o::g,t2]] = v) and"+
-      " (not (o = d and g = f) implies I[[o::g,t2]] = I[[o::g,t]])) implies Q@t2 >>";
+      " (not (o = d and g = f) and PartOf(a,o) implies"+
+      " I[[o::g,t2]] = I[[o::g,t]])) implies Q@t2 >>";
       t=("Subst","subst_wp");}
     in Q : Condition[1];
     in a : Occurrence[1];
@@ -115,13 +124,16 @@ library package Hoare {
   }
 
   predicate Unchanged {
-    doc /* during a, no feature changes value of any occurrence sharing a's context (Context(a)):
-      * the context itself, and the actions and state machines it performs, with the features
-      * they own.  Occurrences in other contexts -- other parts, subparts included, and buffer
-      * objects -- may change freely. */
+    doc /* during a, no feature changes value of what a is part of in its context (Context(a)):
+      * the context itself, and the actions and state machines around a, with the features they
+      * own.  a's own parameters, and the steps it is made of, do change.  So may those of other
+      * actions of the context going on meanwhile, in a fork's other branches, and occurrences in
+      * other contexts -- other parts, subparts included, and buffer objects. */
+//SFS (2026-12-31):  PartOf(a,o);  it was every o sharing the context, a and its steps among them, so no
+//SFS:  send, accept or assignment could satisfy it.  Likewise UnchangedExcept, Frame and Subst.
     @Assert{n="Unchanged"; f="<<Unchanged : a~Occurrence : forall o~Occurrence, g~AFeature are"+
-      " Context(o) = Context(a) implies I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>";
-      t="Unchanged";}
+      " Context(o) = Context(a) and PartOf(a,o) implies"+
+      " I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>"; t="Unchanged";}
     in a : Occurrence[1];
   }
 
@@ -131,18 +143,19 @@ library package Hoare {
       * destroy takes x out of no group, so no other feature changes. */
     @Assert{n="UnchangedExcept"; f="<<UnchangedExcept : a~Occurrence, x~Occurrence :"+
       " forall o~Occurrence, g~AFeature are Context(o) = Context(a) and not (o = x or"+
-      " PartOf(o,x)) implies I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>";
+      " PartOf(o,x)) and PartOf(a,o) implies"+
+      " I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>";
       t="UnchangedExcept";}
     in a : Occurrence[1];
     in x : Occurrence[1];
   }
 
   predicate Frame {
-    doc /* during a, no feature of an occurrence sharing a's context (Context(a)) changes value
+    doc /* during a, no feature of what a is part of in its context (Context(a)) changes value
       * except feature f of d:  the frame of an assignment */
     @Assert{n="Frame"; f="<<Frame : a~Occurrence, d~Occurrence, f~AFeature :"+
       " forall o~Occurrence, g~AFeature are Context(o) = Context(a) and not (o = d and g = f)"+
-      " implies I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>"; t="Frame";}
+      " and PartOf(a,o) implies I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>"; t="Frame";}
     in a : Occurrence[1];
     in d : Occurrence[1];
     in f : Anything[1];
@@ -210,6 +223,19 @@ library package Hoare {
       * model, not derived (2026-11-10). */
     in p : Occurrence[1];
     in M : Condition[1];
+  }
+
+  predicate OwnPort {
+    doc /* p is a port of something a is in:  the part a is performed by, or an action around a, a
+      * feature group's members included, but not a port of a subpart.  A part sends and receives through its
+      * own ports without knowing what, if anything, they are connected to, so it can be used where
+      * others are, or none:  a send via its own port names no receiver, and is done when its payload
+      * is loaded (Actions::SendAction).  Primitive, like HasSuccession:  read from the model
+      * (2027-01-01). */
+    @Assert{n="OwnPortPartOf"; f="<<OwnPortPartOf : p~Occurrence, a~Occurrence :"+
+      " OwnPort(p,a) implies PartOf(p,Context(a)) >>"; t="ownPort_partOf";}
+    in p : Occurrence[1];
+    in a : Occurrence[1];
   }
 
   predicate Negligible {
@@ -289,7 +315,8 @@ library package Hoare {
   predicate CarryTest {
     doc /* across the immediate succession from a's test -- an if's ifTest or a transition's guard,
       * evaluated instantaneously when a starts -- to b, assertion R still holds:  true when a
-      * starts, true when b starts (the tick next after) */
+      * starts, true when b starts (the tick next after;  from a state transition's guard to its
+      * effect, the tick after the source state ends, which is between them) */
     @Assert{n="CarryTest"; f="<<CarryTest : R~Condition, a~Occurrence, b~Occurrence :"+
       " R@birth(a) implies R@birth(b) >>"; t="CarryTest";}
     in R : Condition[1];

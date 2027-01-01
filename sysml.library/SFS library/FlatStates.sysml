@@ -46,7 +46,8 @@ library package FlatStates {
 
   state def StateMachine :> States::StateAction {
     doc /* State machine having only flat states as substates and
-      * transitions limited to flat states */
+      * transitions limited to flat states.
+      * Must have exactly one InitialState. */
 
     :>> entryAction[0];
     :>> doAction[0];
@@ -55,12 +56,18 @@ library package FlatStates {
     substates : FlatState :>> substates;
     stateTransitions : DispatchTransition, Transition :>> stateTransitions;
     :>> stateSequencing[0];
+    initialState [1] : InitialState :> substates;
   }
 
 
 
   state def <IS> InitialState :> FlatState {
-    doc /* Initial state, which may only have an incoming transition from start */
+    doc /* Initial state, which may only have an incoming transition from start:  it is entered at
+      * start, when the system starts, so a StateMachine needs no entry action to say so */
+    //SFS (2026-12-31):  a succession from the state machine's start would put it after start, where
+    //SFS:  its assertion is commonly now = start (HappensBefore:  strictly before)
+    @Assert{n="InitialSemantics"; f="<<InitialSemantics : : birth(self) = start >>";
+      t="InitialSemantics";}
   }
 
   state def <FS> FinalState :> FlatState {

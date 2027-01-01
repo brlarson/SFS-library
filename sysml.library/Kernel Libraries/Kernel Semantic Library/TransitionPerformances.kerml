@@ -64,10 +64,12 @@ standard library package TransitionPerformances {
         binding accept.receiver = triggerTarget;
 
 		private succession : HJB first [1] startShot then [accNum] accept;
-//SFS:  new:  the effect starts the tick after the accept is done.  Without it nothing ordered the
-//SFS:  accept before the effect (only guard then effect), though a transition accepts its trigger
-//SFS:  before performing its effect.
-		private succession : HJB first [accNum] accept then [*] effect;
+//SFS:  new:  the accept is done before the effect starts.  Without it nothing ordered them (only
+//SFS:  guard then effect), though a transition accepts its trigger before performing its effect.
+//SFS:  Not HJB, as it was until 2026-12-31:  a state transition's source ends between the two, the tick
+//SFS:  after the accept (StateTransitionPerformance), and the source is done before the effect starts
+//SFS:  (above), so no transition with a trigger and an effect could be performed.
+		private succession [accNum] accept then [*] effect;
 	}
 	
 	behavior NonStateTransitionPerformance specializes TransitionPerformance {

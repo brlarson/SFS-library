@@ -665,7 +665,7 @@ library package <AADLpp> 'AADL++' {
   interface def FeatureGroupConnection :> FeatureConnection, AADL::FeatureGroupConnection,
       IPI::FeatureGroupConnection {
     doc /* Feature Group connection, see AADLv2.3 (9.5):  connects a feature group to its
-      * conjugate; add "flow moveX : Message" for each item in the feature group
+      * conjugate; add an interface for each port in the feature group, in its own direction
       * (IPI::FeatureGroupConnection) */
     end port source : FeatureGroup;
     end port target : '~FeatureGroup';

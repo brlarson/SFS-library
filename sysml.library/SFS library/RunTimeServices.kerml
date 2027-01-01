@@ -7,20 +7,77 @@
 
   private import Collections::List;
   private import ScalarValues::Natural;
+  private import Occurrences::HappensJustBefore;
+  private import Performances::Performance;
+  private import Performances::Computation;
   private import Base::Anything;
   private import ScalarValues::Boolean;
   private import SequenceFunctions::*;
   private import ControlFunctions::select;
 	private import Assertion::Assert;
+	private import Assertion::Lean;
+
+//SFS (2026-12-31):  a queue may hold the same thing twice, and what is taken from it is one of them.
+//SFS:  SequenceFunctions::excluding, and so remove, which Buffer used until then, leaves out every
+//SFS:  element equal to one of values, so a get or take would have lost both.
+  function excludingFirst {
+    doc /* seq without its first element equal to value;  seq itself if it has none */
+    in seq : Anything[0..*] ordered nonunique;
+    in value : Anything[0..1];
+    return : Anything[0..*] ordered nonunique =
+      if isEmpty(seq) ? ()
+      else if head(seq) == value ? tail(seq)
+      else (head(seq), excludingFirst(tail(seq), value));
+    @Lean{l="List.erase";}
+  }
+
+  behavior removeFirst {
+    doc /* takes the first element equal to value, if there is one, out of seq:  as
+      * SequenceFunctions::remove, which takes out every one */
+    inout seq : Anything[0..*] ordered nonunique;
+    in value : Anything[0..1];
+    @Assert{n="removeFirst shrinks seq"; f="<<removeFirst : :"+
+        " subsetOf(I[[self::seq,endShot]],I[[self::seq,startShot]]) >>";}
+    succession : HappensJustBefore first calcNewSeq then bindNewSeq;
+    private step calcNewSeq : Computation {
+      feature newSeq = excludingFirst(seq, value);
+    }
+    step bindNewSeq : Performance {
+      binding seq = calcNewSeq.newSeq;
+    }
+  }
+
+  behavior replace {
+    doc /* seq becomes values, in one step:  it is never empty between */
+    inout seq : Anything[0..*] ordered nonunique;
+    in values : Anything[0..*] ordered nonunique;
+    succession : HappensJustBefore first calcNewSeq then bindNewSeq;
+    private step calcNewSeq : Computation {
+      feature newSeq [0..*] = values;
+    }
+    step bindNewSeq : Performance {
+      binding seq = calcNewSeq.newSeq;
+    }
+  }
 
   struct Buffer {
-    doc /* FIFO buffer */
+    doc /* FIFO buffer.  It may hold the same thing more than once;  get, evict and take each take
+      * out one. */
     // default, so that a usage can pre-load the buffer: item b : Buffer { :>> elements := ...; }
     var feature elements[0..*] ordered nonunique : Anything default := ();
 
     bool isEmpty {
       return : Boolean[1] = elements == null;
     }
+
+//SFS (2026-12-31):  two puts at once left one element if they were equal, and contradicted if not.
+    private feature changes : Performance[0..*] = (put, get, evict, take.removal) {
+      doc /* what changes elements.  Of a take, only the removal:  puts are performed while it waits. */
+    }
+
+    @Assert{ doc /* the changes of one buffer do not overlap:  of two at once, one waits for the other */
+      n="OneAtATime"; f="<< OneAtATime : : forall a,b~Performance in changes are"+
+        " a = b or precedes(a,b) or precedes(b,a) >>"; t="OneAtATime"; }
 
     @Assert{ doc /* any get returns was put previously */
       n="GetWhatsPut"; f="<< GetWhatsPut : : forall v~Anything, t1~Instant are (v <> null and get(v)@t1) "+
@@ -54,20 +111,25 @@
     } 
 
     step get {
-      out value : Anything[0..1] default if isEmpty()?  null else head(elements);
-      step : remove {
+//SFS (2026-12-31):  the head is read once, by a step.  As value's own default it held for as long as
+//SFS:  get did, so a get that had taken the head out ended with the element after it.
+      out value : Anything[0..1] = reading.item;
+      private step reading : Computation {
+        feature item : Anything[0..1] = if isEmpty()?  null else head(elements);
+      }
+      step : removeAt {
         inout seq = elements;
-        in values = value;
+        in startIndex = 1;
       }
       doc /* when get returns a value, that value was put previously */
     }
 
     step evict {
-      doc /* removes a specific, previously-identified value from the buffer, if any */
+      doc /* removes a specific, previously-identified value from the buffer, if any (one of it) */
       in value : Anything[0..1];
-      step : remove {
+      step : removeFirst {
         inout seq = elements;
-        in values = value;
+        in value = evict::value;
       }
     }
 
@@ -91,9 +153,9 @@
        * taken is never empty.  An accept takes its payload this way. */
       in sample : Anything[1];
       out taken : Anything[1];
-      step : remove {
+      step removal : removeFirst {
         inout seq = elements;
-        in values = taken;
+        in value = taken;
       }
     }
 
@@ -118,6 +180,12 @@
       return : Boolean[1] = element == null;
     }
 
+    private feature changes : Performance[0..*] = put;
+
+    @Assert{ doc /* the puts to one buffer do not overlap:  of two at once, one waits for the other */
+      n="OneAtATime"; f="<< OneAtATime : : forall a,b~Performance in changes are"+
+        " a = b or precedes(a,b) or precedes(b,a) >>"; t="OneAtATime"; }
+
     @Assert{ doc /* any get returns was put previously */
       n="OutGetWhatsPut"; f="<< OutGetWhatsPut : : forall v~Anything, t1~Instant are"+
         " (v <> null and get(v)@t1) implies exists t2~Instant in t2<=t1 that put(v)@t2 >>"; t="OutGetWhatsPut"; }
@@ -131,15 +199,11 @@
     step put {
       doc /* replaces whatever is currently held, rather than queueing alongside it */
       in value : Anything[1];
-      step clearOld : remove {
-        inout seq = element;
-        in values = element;
-      }
-      step addNew : add {
+//SFS (2026-12-31):  one step.  It was a remove and then an add, and a get between them found nothing.
+      step : replace {
         inout seq = element;
         in values = value;
       }
-      succession clearOld then addNew;
     }
 
     step get {

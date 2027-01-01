@@ -1056,7 +1056,7 @@ partial def collectionRangeName (φ : TSyntax `dslWff) : Option Name :=
         rangeName.getId == `immediateSuccessors ∨ rangeName.getId == `subperformances ∨
         rangeName.getId == `subobjects ∨ rangeName.getId == `ownedPerformances ∨
         rangeName.getId == `enactedPerformances ∨
-        rangeName.getId == `enclosedPerformances then
+        rangeName.getId == `enclosedPerformances ∨ rangeName.getId == `changes then
       some rangeName.getId
     else none
   | _ => none
@@ -1104,6 +1104,7 @@ partial def mkCollectionGuard (name : Name) (x : TSyntax `term) : MacroM (TSynta
     -- `∀ (ep : Occurrence) (a : enclosedPerformances), during ep thisPerformance` --
     -- vacuous, since nothing says `a` is inhabited or that `ep` is in the collection.
     `(SFS.IsSuboccurrenceOf $x $thisPerfIdent)
+  else if name == `changes then `(SFS.IsChangeOf $x $selfIdent)
   else if name == `immediatePredecessors then `(SFS.IsImmediatePredecessorOf $x $thisIdent)
   else `(SFS.IsImmediateSuccessorOf $x $thisIdent)
 
@@ -2500,6 +2501,10 @@ example (effect : SFS.Occurrence) :
     (domain% << EffectImmediateSemantics : effect~Occurrence :
       forall a,b~Occurrence are HasSuccession(effect,a,b) implies Immediate(a,b) >>) effect ↔
       SFS.EffectImmediate effect := Iff.rfl
+-- FlatStates.sysml's `InitialSemantics` (2026-12-31):  an initial state is entered at start.
+example (self : SFS.Occurrence) :
+    (domain% << InitialSemantics : self~Occurrence : birth(self) = start >>) self ↔
+      SFS.InitialSemantics self := Iff.rfl
 -- Hoare.kerml's `EventPortAssertion`, the premise of `SendAction`'s rule `SendEventPort`.
 example (p : SFS.Occurrence) (M : SFS.Condition) :
     (domain% << EventPortPremise : p~Occurrence, M~Condition :
@@ -2570,29 +2575,54 @@ variable [PortEventFn] [ArrivalFn]
 example (a b : SFS.Occurrence) (d : ℝ) :
     (domain% << TimedOutPorts : a,b~Occurrence, d~Real : TimedOut({a, b}, d, now) >>) a b d ↔
       SFS.TimedOut {a, b} d ⟨SFS.nowI, SFS.dl_nowt⟩ := Iff.rfl
--- Domain.kerml's `Arrives`:  inputs arrive only at microstep 0, and an arrival is a port event.
-example (p : SFS.Occurrence) (t : SFS.Time) :
-    (domain% << ArrivesMicrostep : p~Occurrence, t~Instant :
-      Arrives(p,t) implies microstep(t) = 0 >>) p t :=
-  SFS.arrives_microstep
+-- Domain.kerml's `Arrives`:  an arrival is a port event.
 example (p : SFS.Occurrence) (t : SFS.Time) :
     (domain% << ArrivesPortEvent : p~Occurrence, t~Instant : Arrives(p,t) implies p@t >>) p t :=
   SFS.arrives_portEvent
 -- ItemPortInterface.sysml's event connections (2026-11-30):  an `EventConnection`'s event arrives
 -- at its target no earlier than it occurs at its source; a delegation out carries an event, a
--- delegation in an arrival, at the same instant.
+-- delegation in an arrival, no earlier, at the same seconds.
 example (source target : SFS.Occurrence) :
     (domain% << EventConnectionSemantics : source,target~Occurrence : forall t~Instant are
       Occurs(source,t) implies (exists u~Instant that t <= u and Arrives(target,u)) >>)
       source target ↔ SFS.EventConnectionSemantics source target := Iff.rfl
 example (source target : SFS.Occurrence) :
     (domain% << EventConnectionOutSemantics : source,target~Occurrence : forall t~Instant are
-      Occurs(source,t) implies Occurs(target,t) >>)
+      Occurs(source,t) implies (exists u~Instant that t <= u and seconds(u) = seconds(t) and Occurs(target,u)) >>)
       source target ↔ SFS.EventConnectionOutSemantics source target := Iff.rfl
 example (source target : SFS.Occurrence) :
     (domain% << EventConnectionInSemantics : source,target~Occurrence : forall t~Instant are
-      Arrives(source,t) implies Arrives(target,t) >>)
+      Arrives(source,t) implies (exists u~Instant that t <= u and seconds(u) = seconds(t) and Arrives(target,u)) >>)
       source target ↔ SFS.EventConnectionInSemantics source target := Iff.rfl
+-- Actions.sysml's `SendSemantics` and `SendEventSemantics` (2026-12-31):  when a send's payload is
+-- loaded, the sender's buffer holds it, and if the sender is an event port, it is an event there.
+example (self loadOutgoingBuffer sender : SFS.Occurrence) (outgoingBuffer element : SFS.AFeature)
+    (payload : SFS.Item) :
+    (domain% << SendSemantics : self,loadOutgoingBuffer,sender~Occurrence,
+      outgoingBuffer,element~AFeature, payload~Item :
+      payload in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] and
+      Unchanged(self) >>) self loadOutgoingBuffer sender outgoingBuffer element payload ↔
+      SFS.SendSemantics self loadOutgoingBuffer sender outgoingBuffer element payload := Iff.rfl
+example (loadOutgoingBuffer sender : SFS.Occurrence) (M : SFS.Condition) :
+    (domain% << SendEventSemantics : loadOutgoingBuffer,sender~Occurrence, M~Condition :
+      EventPortAssertion(sender,M) implies Occurs(sender,effectiveEnd(loadOutgoingBuffer)) >>)
+      loadOutgoingBuffer sender M ↔
+      SFS.SendEventSemantics loadOutgoingBuffer sender M := Iff.rfl
+-- Actions.sysml's `SendReceiverSemantics` and `SendViaPortSemantics`, and Hoare.kerml's `OwnPort`
+-- (2027-01-01):  a send via one of the part's own ports names no receiver, and is done when its
+-- payload is loaded.
+example (self sender : SFS.Occurrence) (receiver : SFS.AFeature) :
+    (domain% << SendReceiverSemantics : self,sender~Occurrence, receiver~AFeature :
+      (exists r~Item that r in I[[self::receiver,birth(self)]]) iff not OwnPort(sender,self) >>)
+      self sender receiver ↔ SFS.SendReceiverSemantics self sender receiver := Iff.rfl
+example (self loadOutgoingBuffer sender : SFS.Occurrence) :
+    (domain% << SendViaPortSemantics : self,loadOutgoingBuffer,sender~Occurrence :
+      OwnPort(sender,self) implies effectiveEnd(self) = effectiveEnd(loadOutgoingBuffer) >>)
+      self loadOutgoingBuffer sender ↔
+      SFS.SendViaPortSemantics self loadOutgoingBuffer sender := Iff.rfl
+example (p a : SFS.Occurrence) :
+    (domain% << OwnPortPartOf : p,a~Occurrence : OwnPort(p,a) implies PartOf(p,Context(a)) >>) p a :=
+  SFS.ownPort_partOf
 -- Domain.kerml's `Occurs` (2026-11-17):  an event occurs at an instant, to the microstep; a port
 -- event is its observation in real time; an arrival occurs when it arrives.
 example (p : SFS.Occurrence) (t : SFS.Time) :
@@ -2615,3 +2645,29 @@ end PortEventExamples
 example (s : ℝ) : (domain% << SecondsInstant : s~Real :
     0 <= s and s <= seconds(now) implies seconds(instant(s)) = s >>) s :=
   fun h => SFS.seconds_instant (by have h0 : ((0 : ℕ) : ℝ) ≤ s := h.1; simpa using h0) h.2
+
+-- Hoare.kerml's frames and substitution, each the Lean definition its `t=` names.
+example (a : SFS.Occurrence) :
+    (domain% <<Unchanged : a~Occurrence : forall o~Occurrence, g~AFeature are
+      Context(o) = Context(a) and PartOf(a,o) implies
+      I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>) a ↔ SFS.Unchanged a := Iff.rfl
+example (a x : SFS.Occurrence) :
+    (domain% <<UnchangedExcept : a~Occurrence, x~Occurrence :
+      forall o~Occurrence, g~AFeature are Context(o) = Context(a) and not (o = x or
+      PartOf(o,x)) and PartOf(a,o) implies I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>) a x ↔
+      SFS.UnchangedExcept a x := Iff.rfl
+example (a d : SFS.Occurrence) (f : SFS.AFeature) :
+    (domain% <<Frame : a~Occurrence, d~Occurrence, f~AFeature :
+      forall o~Occurrence, g~AFeature are Context(o) = Context(a) and not (o = d and g = f)
+      and PartOf(a,o) implies I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>) a d f ↔
+      SFS.Frame a d f := Iff.rfl
+example (Q : SFS.Condition) (a d : SFS.Occurrence) (f : SFS.AFeature) (v : SFS.Values) (t : SFS.Time) :
+    (domain% <<Subst : Q~Condition, a~Occurrence, d~Occurrence, f~AFeature,
+      v~Values, t~Instant : forall t2~Instant are (forall o~Occurrence, g~AFeature are
+      Context(o) = Context(a) implies ((o = d and g = f) implies I[[o::g,t2]] = v) and
+      (not (o = d and g = f) and PartOf(a,o) implies I[[o::g,t2]] = I[[o::g,t]])) implies Q@t2 >>)
+      Q a d f v t ↔ SFS.Subst Q a d f v t := Iff.rfl
+-- RunTimeServices.kerml's `OneAtATime`:  the changes of one buffer do not overlap.
+example (self : SFS.Occurrence) :
+    (domain% << OneAtATime : : forall a,b~Performance in changes are
+      a = b or precedes(a,b) or precedes(b,a) >>) ↔ SFS.OneAtATime self := Iff.rfl

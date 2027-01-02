@@ -102,6 +102,14 @@ library package Hoare {
     return : Occurrence[1];
   }
 
+  function ThingChanged {
+    doc /* what assignment a changes:  the occurrence that has the feature assigned.  Of assign w.mass := m it is
+      * w's value, though w is written as part of the feature, and the target is what has w.  Primitive, like
+      * TargetOf:  read from the model (2027-01-02). */
+    in a : Occurrence[1];
+    return : Occurrence[1];
+  }
+
   predicate Subst {
     doc /* BLESS's substitution Q|^{d::f}_v, the weakest precondition of an assignment
       * d::f := v for Q:  Q holds at every instant at which what a is part of in its context
@@ -135,6 +143,18 @@ library package Hoare {
       " Context(o) = Context(a) and PartOf(a,o) implies"+
       " I[[o::g,effectiveEnd(a)]] = I[[o::g,birth(a)]] >>"; t="Unchanged";}
     in a : Occurrence[1];
+  }
+
+  predicate UnchangedBut {
+    doc /* Unchanged, but that x, which a feature may have had, it need not have any more:  the frame of sending x
+      * (2027-01-02).  A physical thing sent leaves the composite feature it was a value of
+      * (Tangibility::Physical's PartOfItsHolder).  What is sent for a virtual thing is a copy just made,
+      * which no feature of the sender has, so of it this is Unchanged. */
+    @Assert{n="UnchangedBut"; f="<<UnchangedBut : a~Occurrence, x~Item : forall o~Occurrence, g~AFeature, v~Item are"+
+      " Context(o) = Context(a) and PartOf(a,o) and not (v = x) implies"+
+      " (v in I[[o::g,effectiveEnd(a)]] iff v in I[[o::g,birth(a)]]) >>"; t="UnchangedBut";}
+    in a : Occurrence[1];
+    in x : Anything[1];
   }
 
   predicate UnchangedExcept {

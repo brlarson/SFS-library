@@ -1252,6 +1252,42 @@ noncomputable instance tangibilityModel : Tangibility where
   physicalPartsPhysical := (Classical.choose_spec tangibility_exists).2.1
   virtualPartsVirtual := (Classical.choose_spec tangibility_exists).2.2
 
+/-- `Tangibility::Holds` (2027-01-02):  `x` has the physical thing `p` at `t`, `x` being the value of `p`'s
+feature `holder`:  the part that made it or last accepted it, the buffer it waits in, or the transfer that moves it.
+Primitive, like `Mereology`'s `ContainedBy`.  Its law is `Physical::holder[0..1]`:  one thing at most. -/
+class HolderFn where
+  Holds : Occurrence → Occurrence → Time → Prop
+  one_holder : ∀ {x y p : Occurrence} {t : Time}, Holds x p t → Holds y p t → x = y
+export HolderFn (Holds one_holder)
+/-- Opaque, by the witness that nothing has anything:  a proof can use only the class's law. -/
+noncomputable instance holderModel : HolderFn :=
+  Classical.choice ⟨⟨fun _ _ _ => False, fun h => h.elim⟩⟩
+
+/-- `Tangibility::Has`:  `x` has `p`, or has a physical thing that has it. -/
+inductive Has : Occurrence → Occurrence → Time → Prop
+  | holds {x p : Occurrence} {t : Time} : Holds x p t → Has x p t
+  | through {x y p : Occurrence} {t : Time} : Physical y → Holds y p t → Has x y t → Has x p t
+
+/-- `Has`, as its `@Assert` says it. -/
+theorem has_iff {x p : Occurrence} {t : Time} :
+    Has x p t ↔ Holds x p t ∨ ∃ y, Physical y ∧ Holds y p t ∧ Has x y t :=
+  ⟨fun h => h.casesOn Or.inl (fun a b c => Or.inr ⟨_, a, b, c⟩),
+    fun h => h.elim .holds (fun ⟨_, a, b, c⟩ => .through a b c)⟩
+
+/-- A physical thing is in one place:  if whatever it is in has it, as a buffer does what is put in it, it
+is not in two. -/
+theorem one_place {p : Occurrence} {t : Time} {In : Occurrence → Prop} (h : ∀ b, In b → Holds b p t)
+    {b c : Occurrence} (hb : In b) (hc : In c) : b = c :=
+  one_holder (h b hb) (h c hc)
+
+/-- What something not physical has, a buffer or a transfer, nothing else has in any way:  it is out of its
+sender's hands until it is accepted. -/
+theorem has_of_holds {x b p : Occurrence} {t : Time} (hb : ¬ Physical b) (hold : Holds b p t) (h : Has x p t) :
+    x = b := by
+  cases h with
+  | holds hx => exact one_holder hx hold
+  | through hy hyp _ => exact absurd (one_holder hyp hold ▸ hy) hb
+
 /-- SFS.mm `df-pov`. -/
 def Overlap (x y : Occurrence) : Prop := ∃ z, PartOf z x ∧ PartOf z y
 
@@ -3536,6 +3572,25 @@ def Unchanged (a : Occurrence) : Prop :=
   ∀ (o : Occurrence) (g : Element), Context o = Context a ∧ PartOf a o →
     Get o g (effectiveEnd a) = Get o g (birth a)
 
+/-- `Unchanged`, but that `x`, which a feature may have had, it need not have any more:  the frame of sending
+`x` (`Hoare::UnchangedBut`, 2027-01-02). -/
+def UnchangedBut (a : Occurrence) (x : Item) : Prop :=
+  ∀ (o : Occurrence) (g : Element) (v : Item), Context o = Context a ∧ PartOf a o ∧ ¬ v = x →
+    (v ∈ Get o g (effectiveEnd a) ↔ v ∈ Get o g (birth a))
+
+/-- What changes nothing changes nothing but `x`. -/
+theorem Unchanged.but {a : Occurrence} (h : Unchanged a) (x : Item) : UnchangedBut a x :=
+  fun o g _ ⟨hc, hp, _⟩ => by rw [h o g ⟨hc, hp⟩]
+
+/-- And if no feature had `x`, or has it after, as none of the sender's has a copy just made, that is all. -/
+theorem UnchangedBut.unchanged {a : Occurrence} {x : Item} (h : UnchangedBut a x)
+    (hx : ∀ (o : Occurrence) (g : Element), x ∉ Get o g (birth a) ∧ x ∉ Get o g (effectiveEnd a)) : Unchanged a := by
+  intro o g ⟨hc, hp⟩
+  ext v
+  by_cases hv : v = x
+  · subst hv; exact ⟨fun hm => absurd hm (hx o g).2, fun hm => absurd hm (hx o g).1⟩
+  · exact h o g v ⟨hc, hp, hv⟩
+
 /-- `Unchanged` except for `x` and its parts (`PartOf`):  the frame of terminating `x`, which ends
 it and, with it, the suboccurrences still in it (`Occurrences.kerml`'s `suboccurrencesEnd`).
 `destroy` takes `x` out of no group, so no other feature changes. -/
@@ -3819,7 +3874,47 @@ replaced the payload in the buffer by then.  Nothing is said of the receiver:  i
 usually another part, which may already have taken the payload out of its `incomingBuffer`. -/
 def SendSemantics (a load sender : Occurrence) (outgoingBuffer element : Element)
     (payload : Item) : Prop :=
-  payload ∈ GetIn sender outgoingBuffer element (effectiveEnd load) ∧ Unchanged a
+  payload ∈ GetIn sender outgoingBuffer element (effectiveEnd load) ∧ UnchangedBut a payload
+
+/-- Sending a virtual thing changes nothing in the sender's context:  what is sent is a copy. -/
+def SendVirtualSemantics (a sent : Occurrence) : Prop := Virtual sent → Unchanged a
+
+/-- A physical thing is sent only by what has it. -/
+def SendHolds (a sent : Occurrence) : Prop := Physical sent → Holds (Context a) sent (birth a)
+
+/-- What is waiting in a buffer, or being moved, cannot be sent, unless by that itself. -/
+theorem not_sent_twice {a b p : Occurrence} (hp : Physical p) (hb : b ≠ Context a)
+    (hold : Holds b p (birth a)) : ¬ SendHolds a p :=
+  fun h => hb (one_holder hold (h hp))
+
+/-- `Tangibility::OwnFeature`:  `f` is a feature the types of `v` give it.  Primitive:  read from the model. -/
+class OwnFeatureFn where
+  OwnFeature : Occurrence → Element → Prop
+export OwnFeatureFn (OwnFeature)
+noncomputable instance ownFeatureModel : OwnFeatureFn := Classical.choice ⟨⟨fun _ _ => False⟩⟩
+
+/-- `Tangibility::copy`:  `c` is another thing than `v`, and has at `t` what `v` has of the features its types give it. -/
+def CopyOf (c v : Occurrence) (t : Time) : Prop :=
+  ¬ c = v ∧ ∀ f : Element, OwnFeature v f → Get c f t = Get v f t
+
+/-- `Hoare::ThingChanged`:  what has the feature assignment `a` assigns.  Primitive:  read from the model. -/
+class ThingChangedFn where
+  ThingChanged : Occurrence → Occurrence
+export ThingChangedFn (ThingChanged)
+noncomputable instance thingChangedModel : ThingChangedFn := Classical.choice ⟨⟨id⟩⟩
+
+/-- A physical thing is changed only by what has it, or is it. -/
+def ChangesWhatItHas (a : Occurrence) : Prop :=
+  Physical (ThingChanged a) → ThingChanged a = Context a ∨ Has (Context a) (ThingChanged a) (birth a)
+
+/-- So while a buffer or a transfer, `b`, has it, which is not physical and assigns nothing, no assignment changes it
+but its own:  a physical payload does not change on its way. -/
+theorem unchanged_on_its_way {a b p : Occurrence} (h : ChangesWhatItHas a) (hp : Physical p) (hb : ¬ Physical b)
+    (hold : Holds b p (birth a)) (hba : b ≠ Context a) (hown : p ≠ Context a) : ThingChanged a ≠ p := by
+  intro e
+  rcases h (e ▸ hp) with h | h
+  · exact hown (e ▸ h)
+  · exact hba (has_of_holds hb hold (e ▸ h)).symm
 
 /-- `AcceptMessageAction`'s semantics:  at some instant while `a` is performed -- after any
 wait -- the payload is among the contents (`elements`) of the receiver's `incomingBuffer`, and

@@ -41,7 +41,7 @@ library package FlatStates {
     :>> subactions[0];
     :>> substates[0];
     :>> stateTransitions[0];
-    :>> stateSequencing[0];
+//    :>> stateSequencing[0]; error found by Brian Moberly 1/1/2027
   }
 
   state def StateMachine :> States::StateAction {
@@ -52,10 +52,10 @@ library package FlatStates {
     :>> entryAction[0];
     :>> doAction[0];
     :>> exitAction[0];
-    :>> subactions[0];
+//    :>> subactions[0];  error found by SSR 1/1/2027
     substates : FlatState :>> substates;
     stateTransitions : DispatchTransition, Transition :>> stateTransitions;
-    :>> stateSequencing[0];
+//    :>> stateSequencing[0]; error found by Brian Moberly 1/1/2027
     initialState [1] : InitialState :> substates;
   }
 

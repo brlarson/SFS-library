@@ -15,12 +15,15 @@ package IPI {
   private import Interfaces::BinaryInterface;
   private import Transfers::MessageTransfer;
   private import Occurrences::HJB;
+  private import Tangibility::Virtual;
 //  private import Assertion::Assert;
   private import Assert::*;  //SFS (2026-11-30):  the event connections' semantics
 
 // Items
 
-  item def AadlEvent;
+//SFS (2027-01-02):  an AADL port carries information, so what it carries is virtual, and each send sends
+//SFS:  a copy.  A physical thing is sent through a port whose item is Physical (Tangibility).
+  item def AadlEvent :> Virtual;
   port def AadlFeature;
   part def Thread;
   part def System;
@@ -28,7 +31,7 @@ package IPI {
   part def Device;
   port def BusAccess;
   
-  abstract item def AadlData {
+  abstract item def AadlData :> Virtual {
     doc 
     /* specialize AadlData and specialize 'value'
      * to be data type sent/received by the AADL data port
@@ -36,11 +39,14 @@ package IPI {
     attribute value : Base::DataValue;
   }
   
-  abstract item def AadlEventData {
+  abstract item def AadlEventData :> AadlEvent {
     doc 
     /* specialize AadlEventData and specialize 'value'
      * to be data type sent/received by the AADL event data port
      */
+    //SFS (2027-01-02):  an event that has a value is an event, so accept AadlEvent via p takes what
+    //SFS:  arrives at an event data port, as at an event port;  it was not one, and the accept waited
+    //SFS:  without end
     attribute value : Base::DataValue;
   }
 
@@ -81,7 +87,17 @@ package IPI {
   //  attribute Queue_Size : Communication_Properties::Queue_Size default 1;
   }
   port def '~EventDataPort' :> EventDataPort::'~EventDataPort' {
-    doc /* needed to avoid multiple inheritance issue with conjugation */
+    doc
+    /*
+     * needed to avoid multiple inheritance issue with conjugation
+     * the item of an 'in' event data port is the one last taken from it, so after accept
+     * AadlEvent via p, p.itm.value is the value that came with the event accepted, until the next
+     * accept via p;  when several wait, each accept takes one, in order, and itm is that one (AADL's
+     * dequeued value).  Before its first accept nothing says what itm is:  read it after an accept,
+     * not in a dispatch condition
+     */
+    //SFS (2027-01-02):  nothing said what itm is
+    binding takenItem bind itm = incomingBuffer.lastTaken;
   }
 
   abstract port def FeatureGroup :> AadlFeature {
@@ -102,6 +118,8 @@ package IPI {
      * the part sending does not know of it:  any number of interfaces may leave a port, each
      * moving all that is sent via it (a multicast, of what is Virtual), or none, when what is
      * sent disappears, as at a port connected to nothing in AADL
+     * what is Physical neither multiplies nor disappears:  exactly one interface must leave the port it is
+     * sent via;  with none it waits there, and no other can be sent
      * SFS (2027-01-01):  the message is between the ports, not their items (itm), since it is a
      * port that is sent and accepted via;  there was one 'move' in each interface, and nothing
      * said when, or how often, it is performed

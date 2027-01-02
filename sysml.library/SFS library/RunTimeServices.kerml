@@ -13,6 +13,9 @@
   private import Base::Anything;
   private import ScalarValues::Boolean;
   private import SequenceFunctions::*;
+  private import Occurrences::Occurrence;
+  private import Tangibility::Physical;
+  private import Tangibility::HandOver;
   private import ControlFunctions::select;
 	private import Assertion::Assert;
 	private import Assertion::Lean;
@@ -66,6 +69,14 @@
     // default, so that a usage can pre-load the buffer: item b : Buffer { :>> elements := ...; }
     var feature elements[0..*] ordered nonunique : Anything default := ();
 
+    private feature buffer : Buffer[1] = self;  // this, as a step of it names it
+
+//SFS (2027-01-02):  kept, so that a part can read of its port what it accepted there, after the
+//SFS:  accept is done (IPI::'~EventDataPort'::itm)
+    var feature lastTaken[0..1] : Anything {
+      doc /* what was last taken (take).  Nothing says what it is before the first take. */
+    }
+
     bool isEmpty {
       return : Boolean[1] = elements == null;
     }
@@ -108,6 +119,12 @@
         inout seq = elements;
         in values = value;
       } 
+//SFS (2027-01-02):  of a physical thing, the buffer has it
+      private feature physical : Natural[1] = if value istype Physical ? 1 else 0;
+      step having[physical] : HandOver {
+        in thing = value;
+        in taker = buffer;
+      }
     } 
 
     step get {
@@ -150,12 +167,25 @@
       doc /* blocking:  waits until sample is in the buffer, then removes it and returns it.  get
        * and matching do not wait:  from a buffer with nothing suitable in it they return null, the
        * empty sequence.  take does not end until it has an element to return (TakeBlocks), so
-       * taken is never empty.  An accept takes its payload this way. */
+       * taken is never empty.  An accept takes its payload this way.  As it is removed, it becomes
+       * the buffer's lastTaken. */
       in sample : Anything[1];
+      in taker : Occurrence[0..1] {
+        doc /* who takes it, and has it then, if it is physical (2027-01-02) */
+      }
       out taken : Anything[1];
+      private feature hands : Natural[1] = size(taker);
+      step having[hands] : HandOver {
+        in thing = taken;
+        in taker = take::taker;
+      }
       step removal : removeFirst {
         inout seq = elements;
         in value = taken;
+      }
+      step keeping : replace {
+        inout seq = lastTaken;
+        in values = taken;
       }
     }
 
@@ -170,19 +200,22 @@
      * (multicast) from a single send.
      *
      * Duplicating a value to more than one reader this way is only meaningful for Virtual payloads
-     * (see Tangibility::Virtual) -- a Physical occurrence cannot actually be in two places at once,
-     * so a Physical payload's outgoingBuffer must not be read by more than one flow even though
-     * this struct's own get() would technically allow it.
+     * (see Tangibility::Virtual) -- a Physical occurrence cannot actually be in two places at once.
+     * So get takes a Physical element out, and hands it over to who gets it (2027-01-02):  a second
+     * reader finds nothing.  Nor can a Physical element be replaced, as that would destroy it:  the next
+     * put waits until it is moved on (PhysicalNotReplaced), without end if nothing leaves.
      */
     private var feature element[0..1] : Anything := ();
+
+    private feature buffer : OutBuffer[1] = self;  // this, as a step of it names it
 
     bool isEmpty {
       return : Boolean[1] = element == null;
     }
 
-    private feature changes : Performance[0..*] = put;
+    private feature changes : Performance[0..*] = (put, get.removal);
 
-    @Assert{ doc /* the puts to one buffer do not overlap:  of two at once, one waits for the other */
+    @Assert{ doc /* the changes of one buffer do not overlap:  of two at once, one waits for the other */
       n="OneAtATime"; f="<< OneAtATime : : forall a,b~Performance in changes are"+
         " a = b or precedes(a,b) or precedes(b,a) >>"; t="OneAtATime"; }
 
@@ -190,7 +223,7 @@
       n="OutGetWhatsPut"; f="<< OutGetWhatsPut : : forall v~Anything, t1~Instant are"+
         " (v <> null and get(v)@t1) implies exists t2~Instant in t2<=t1 that put(v)@t2 >>"; t="OutGetWhatsPut"; }
 
-    @Assert{ doc /* get is non-destructive: repeated gets with no intervening 
+    @Assert{ doc /* get is non-destructive, of a virtual element: repeated gets with no intervening
         * put return the same value */
       n="OutGetIdempotent"; f="<< OutGetIdempotent : : forall v1,v2~Anything, t1,t2~Instant"+
         " in t1<t2 are (get(v1)@t1 and get(v2)@t2 and not exists t3~Instant in (t1<t3 and t3<=t2)"+
@@ -204,11 +237,36 @@
         inout seq = element;
         in values = value;
       }
+//SFS (2027-01-02):  of a physical thing, the buffer has it
+      private feature physical : Natural[1] = if value istype Physical ? 1 else 0;
+      step having[physical] : HandOver {
+        in thing = value;
+        in taker = buffer;
+      }
+      private feature replaced : Anything[0..1] := element;
+      @Assert{ doc /* a physical thing still waiting to be moved on is not replaced, as it would be lost:  a
+          * put starts only once it is gone */
+        n="PhysicalNotReplaced"; f="<< PhysicalNotReplaced : : not Physical(replaced) >>";}
     }
 
     step get {
-      doc /* non-destructive: does not remove the element, so every connected reader sees it */
-      out value : Anything[0..1] default if isEmpty()? null else head(element);
+      doc /* non-destructive of a virtual element: does not remove it, so every connected reader sees it;  a
+        * physical one is taken out, by who gets it */
+      in taker : Occurrence[0..1] {
+        doc /* who gets it, and has it then, if it is physical (2027-01-02) */
+      }
+//SFS (2027-01-02):  read once, when it starts:  a physical element is gone when it is done
+      private feature found : Anything[0..1] := if isEmpty()? null else head(element);
+      out value : Anything[0..1] = found;
+      private feature physical : Natural[1] := if notEmpty(found) and found istype Physical ? 1 else 0;
+      step removal[physical] : replace {
+        inout seq = element;
+        in values = ();
+      }
+      step having[physical] : HandOver {
+        in thing = found;
+        in taker = get::taker;
+      }
     }
 
   }

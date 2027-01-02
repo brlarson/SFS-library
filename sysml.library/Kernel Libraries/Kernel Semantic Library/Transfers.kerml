@@ -21,6 +21,8 @@ standard library package Transfers {
     private import ISQBase::DurationValue;
     private import ControlFunctions::select;
     private import Tangibility::Physical;
+    private import Tangibility::Virtual;
+    private import Tangibility::copy;
     private import Assertion::Assert;
     private import AssertKinds::*;  //SFS:  @Assert{k=...}
     private import Occurrences::HJB;
@@ -81,13 +83,14 @@ standard library package Transfers {
         }
 
 //SFS:  only Virtual payloads can be multicast -- a Physical payload cannot be in two places at
-//SFS:  once, so if payload is Physical, source may feed at most this one outgoing transfer.
-//SFS:  OutBuffer's own non-destructive get would technically allow more than one reader; this is
-//SFS:  what actually forbids it when what's flowing through it is Physical. Keyed on payload's own
+//SFS:  once, so if payload is Physical, no other transfer from source moves it.  Until 2027-01-02
+//SFS:  this said that source had no other transfer, of anything, but two trucks that left one dock may be
+//SFS:  on the road together.  Keyed on payload's own
 //SFS:  type, not source's -- source (the port/item feature acting as the output slot) and payload
 //SFS:  (the value actually flowing through it) are different occurrences, and it's payload that a
-//SFS:  second reader would duplicate.
-        inv { payload istype Physical implies size(source.outgoingTransfersFromSelf) <= 1 }
+//SFS:  second transfer would duplicate.  It is so because a transfer that gets it has it (Physical::holder).
+        inv { payload istype Physical implies
+            size(source.outgoingTransfersFromSelf->select{in t : Transfer; t.payload == payload}) <= 1 }
 
 //SFS:  only a transfer that is not a FlowTransfer -- a message, sent or flowing through a
 //SFS:  message connection -- moves its payload through the buffers:  from the source's
@@ -104,8 +107,11 @@ standard library package Transfers {
         inv { bufNum == 0 or seconds(putPayloadToTarget.startShot) ==
                 seconds(getPayloadFromSource.endShot) + ConvertQuantity(transferDuration, SI::s).num }
 
+        private feature mover : Transfer[1] = self;  //SFS (2027-01-02):  this, as a step of it names it
+
 //SFS:  add steps to move payload 
         step getPayloadFromSource[bufNum] : source.outgoingBuffer.get {
+            in taker = mover;  //SFS (2027-01-02):  which has it, if it is physical, until it is put
             out payload;
         }
 
@@ -152,6 +158,10 @@ standard library package Transfers {
             "payload in I[[source::sourceOutput,birth(self)]] >>";}
         @Assert{n="FlowDropOff"; f="<<FlowDropOff : payload~Item : "+
             "payload in I[[target::targetInput,effectiveEnd(self)]] >>";}
+//SFS (2027-01-02):  a physical payload is then no longer at the source, and while it flows, the flow has it.
+        @Assert{n="FlowMoves"; f="<<FlowMoves : payload~Item, physical~Occurrence : Physical(physical) implies "+
+            "not (payload in I[[source::sourceOutput,effectiveEnd(self)]]) >>";}
+        private feature physical : Physical[0..1] = if payload istype Physical ? payload as Physical else null;
 
 // SFS:  remove isMove and isPush         
         // feature isMove: Boolean[1] default true {
@@ -380,6 +390,11 @@ standard library package Transfers {
          */
     
         in feature payload[1];  //changed from [0..*]
+//SFS (2027-01-02):  what is sent:  a physical payload itself, which the sender then no longer has, or a copy of a
+//SFS:  virtual one, as it is when the send starts.  It was the payload itself, whatever it was, so what its sender
+//SFS:  then gave it, its receiver saw, and an item sent twice before it was taken was one item.
+//SFS:  So everything sent must be Physical or Virtual (the SFS Proof Assistant's VCgen checks it);  a data value is sent in a Virtual item.
+        feature sent : Anything[1] := if payload istype Virtual ? copy(payload as Virtual) else payload;
         in feature sender: Occurrence[1] default this;
 //SFS:  [0..1] again (2026-12-31), as the standard library's;  it was [1], which no send via a port gives
         in feature receiver: Occurrence[0..1];
@@ -388,11 +403,11 @@ standard library package Transfers {
         succession : HJB first [1] loadOutgoingBuffer then [recNum] sendTransfer;
 
         step loadOutgoingBuffer[1] : sender.outgoingBuffer.put {
-            in value = payload;
+            in value = sent;
         }
         
         step sendTransfer: MessageTransfer [recNum] {
-            feature redefines payload = SendPerformance::payload;
+            feature redefines payload = SendPerformance::sent;
             end feature redefines source = sender;
             end feature redefines target = receiver;
         }
@@ -443,8 +458,10 @@ standard library package Transfers {
 //SFS:  one blocking step, not a wait then a separate get:  a GetChangeToFalse wait followed, a
 //SFS:  tick later, by a matching whose result was [0..1], so the payload could come back empty
 //SFS:  (another accept on the same receiver could take the item in between).
+        private feature accepter : Occurrence[1] = this;  //SFS (2027-01-02):  as a step of this names it
         step takePayload : receiver.incomingBuffer.take {
             in sample = payload;
+            in taker = accepter;  //SFS (2027-01-02):  which has it, if it is physical
         }
         binding payload = takePayload.taken;
     }

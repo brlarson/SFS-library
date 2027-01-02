@@ -236,19 +236,24 @@ standard library package Actions {
 		 */
 		//SFS:  semantics:  when its loadOutgoingBuffer is done, the payload is held in the sender's own
 		//SFS:  outgoingBuffer (its element), as BLESS's port output p!(e) leaves e on the port, and when
-		//SFS:  the send is done nothing in its context (this) has changed.  A send to a receiver is not
+		//SFS:  the send is done nothing in its context (this) has changed, but that it no longer has a physical
+		//SFS:  thing it sent (UnchangedBut, 2027-01-02).  A send to a receiver is not
 		//SFS:  done until its transfer is, and by then another send may have replaced what is in the
 		//SFS:  buffer, so until 2026-12-31, when this said effectiveEnd(self), it could be false.  Nothing is said of the receiver:  it is usually another
 		//SFS:  part, which may already have taken the payload out of its incomingBuffer.  Rule:
 		//SFS:  reduces to an implication, as BLESS reduces port output.
+		//SFS (2027-01-02):  what is held there is what is sent (Transfers::SendPerformance):  the payload, if it
+		//SFS:  is physical, or a copy of it, if it is virtual.
 		@Assert{n="SendSemantics";
-			f="<<SendSemantics : payload~Item : payload in "+
-				"I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] and Unchanged(self) >>";
+			f="<<SendSemantics : sent~Item : sent in "+
+				"I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] and UnchangedBut(self,sent) >>";
 			t="SendSemantics";}
+		@Assert{n="SendVirtualSemantics";
+			f="<<SendVirtualSemantics : sent~Occurrence : Virtual(sent) implies Unchanged(self) >>"; t="SendVirtualSemantics";}
 		@Assert{k=AssertKind::rule; n="Send";
-			f="<<Send : P,Q~Condition, payload~Item : "+
-				"(P@birth(self) and payload in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] "+
-				"and Unchanged(self) implies Q@effectiveEnd(self)) implies Triple(P,self,Q) >>";
+			f="<<Send : P,Q~Condition, sent~Item : "+
+				"(P@birth(self) and sent in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] "+
+				"and UnchangedBut(self,sent) implies Q@effectiveEnd(self)) implies Triple(P,self,Q) >>";
 			t="triple_send";}
 		//SFS:  a send via an event port (Hoare::EventPortAssertion, M its guaranty) is an event there,
 		//SFS:  occurring when the payload is loaded, so that the port then holds it (2026-12-31;  until
@@ -276,12 +281,17 @@ standard library package Actions {
 		//SFS:  what a receiver may rely on when the event arrives, so the precondition must also
 		//SFS:  imply it, as BLESS's port output requires <<A>> -> <<M(p)>>.
 		@Assert{k=AssertKind::rule; n="SendEventPort";
-			f="<<SendEventPort : P,Q,M~Condition, payload~Item : EventPortAssertion(sender,M) and "+
+			f="<<SendEventPort : P,Q,M~Condition, sent~Item : EventPortAssertion(sender,M) and "+
 				"(forall t~Instant are P@t implies M@t) and "+
-				"(P@birth(self) and payload in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] "+
-				"and Unchanged(self) implies Q@effectiveEnd(self)) implies Triple(P,self,Q) >>";
+				"(P@birth(self) and sent in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] "+
+				"and UnchangedBut(self,sent) implies Q@effectiveEnd(self)) implies Triple(P,self,Q) >>";
 			t="triple_send_event_port";}
 	
+		//SFS (2027-01-02):  a physical thing is sent only by what has it, which then has it no longer.
+		@Assert{n="SendHolds";
+			f="<<SendHolds : sent~Occurrence : Physical(sent) implies Holds(Context(self),sent,birth(self)) >>";
+			t="SendHolds";}
+
 		in :>> payload: Anything[1];
 		in :>> sender: Occurrence[1] default this;
 		in :>> receiver: Occurrence[0..1];
@@ -581,6 +591,13 @@ standard library package Actions {
 			f="<<AssignmentSemantics : : "+
 				"I[[target::f,effectiveEnd(self)]] = I[[self::replacementValues,birth(self)]] and "+
 				"Frame(self,target,f) >>"; t="AssignmentSemantics";}
+		//SFS (2027-01-02):  a physical thing is changed only by what has it (Tangibility::Has), or is it.  So
+		//SFS:  from its being sent until it is accepted it does not change, but for its place and its
+		//SFS:  holder:  a buffer or a transfer has it, and neither assigns.
+		@Assert{n="ChangesWhatItHas";
+			f="<<ChangesWhatItHas : : Physical(ThingChanged(self)) implies ThingChanged(self) = Context(self) or "+
+				"Has(Context(self),ThingChanged(self),birth(self)) >>";
+			t="ChangesWhatItHas";}
 		@Assert{k=AssertKind::rule; n="Assignment";
 			f="<<Assignment : P,Q~Condition : (P@birth(self) implies "+
 				"Subst(Q,self,target,f,I[[self::replacementValues,birth(self)]],birth(self))) "+

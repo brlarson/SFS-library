@@ -2599,15 +2599,41 @@ example (source target : SFS.Occurrence) :
 example (self loadOutgoingBuffer sender : SFS.Occurrence) (outgoingBuffer element : SFS.AFeature)
     (payload : SFS.Item) :
     (domain% << SendSemantics : self,loadOutgoingBuffer,sender~Occurrence,
-      outgoingBuffer,element~AFeature, payload~Item :
-      payload in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] and
-      Unchanged(self) >>) self loadOutgoingBuffer sender outgoingBuffer element payload ↔
+      outgoingBuffer,element~AFeature, sent~Item :
+      sent in I[[sender::outgoingBuffer::element,effectiveEnd(loadOutgoingBuffer)]] and
+      UnchangedBut(self,sent) >>) self loadOutgoingBuffer sender outgoingBuffer element payload ↔
       SFS.SendSemantics self loadOutgoingBuffer sender outgoingBuffer element payload := Iff.rfl
 example (loadOutgoingBuffer sender : SFS.Occurrence) (M : SFS.Condition) :
     (domain% << SendEventSemantics : loadOutgoingBuffer,sender~Occurrence, M~Condition :
       EventPortAssertion(sender,M) implies Occurs(sender,effectiveEnd(loadOutgoingBuffer)) >>)
       loadOutgoingBuffer sender M ↔
       SFS.SendEventSemantics loadOutgoingBuffer sender M := Iff.rfl
+-- Physical and virtual payloads (2027-01-02):  Tangibility.kerml's, Hoare.kerml's and Actions.sysml's.
+example (self sent : SFS.Occurrence) :
+    (domain% << SendVirtualSemantics : self,sent~Occurrence : Virtual(sent) implies Unchanged(self) >>) self sent ↔
+      SFS.SendVirtualSemantics self sent := Iff.rfl
+example (self sent : SFS.Occurrence) :
+    (domain% << SendHolds : self,sent~Occurrence : Physical(sent) implies Holds(Context(self),sent,birth(self)) >>)
+      self sent ↔ SFS.SendHolds self sent := Iff.rfl
+example (self : SFS.Occurrence) :
+    (domain% << ChangesWhatItHas : self~Occurrence : Physical(ThingChanged(self)) implies
+      ThingChanged(self) = Context(self) or Has(Context(self),ThingChanged(self),birth(self)) >>) self ↔
+      SFS.ChangesWhatItHas self := Iff.rfl
+example (a : SFS.Occurrence) (x : SFS.Item) :
+    (domain% << UnchangedBut : a~Occurrence, x~Item : forall o~Occurrence, g~AFeature, v~Item are
+      Context(o) = Context(a) and PartOf(a,o) and not (v = x) implies
+      (v in I[[o::g,effectiveEnd(a)]] iff v in I[[o::g,birth(a)]]) >>) a x ↔ SFS.UnchangedBut a x := Iff.rfl
+example (x y self : SFS.Occurrence) (t : SFS.Time) :
+    (domain% << OneHolder : x,y,self~Occurrence, t~Instant :
+      Holds(x,self,t) and Holds(y,self,t) implies x = y >>) x y self t :=
+  fun h => SFS.one_holder h.1 h.2
+example (x p : SFS.Occurrence) (t : SFS.Time) :
+    SFS.Has x p t ↔ (domain% << Has : x,p~Occurrence, t~Instant : Holds(x,p,t) or
+      (exists y~Occurrence that Physical(y) and Holds(y,p,t) and Has(x,y,t)) >>) x p t := SFS.has_iff
+example (c v : SFS.Occurrence) (t : SFS.Time) :
+    (domain% << CopySemantics : c,v~Occurrence, t~Instant : not (c = v) and
+      (forall f~AFeature are OwnFeature(v,f) implies I[[c::f,t]] = I[[v::f,t]]) >>) c v t ↔
+      SFS.CopyOf c v t := Iff.rfl
 -- Actions.sysml's `SendReceiverSemantics` and `SendViaPortSemantics`, and Hoare.kerml's `OwnPort`
 -- (2027-01-01):  a send via one of the part's own ports names no receiver, and is done when its
 -- payload is loaded.

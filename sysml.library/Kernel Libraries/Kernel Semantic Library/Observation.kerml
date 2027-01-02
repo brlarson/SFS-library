@@ -20,6 +20,7 @@ standard library package Observation {
 	private import Transfers::TransferBefore;
 //SFS:
 	private import Domain::SetNow;
+	private import Tangibility::Virtual;
 	private import Domain::GetChangeToTrue;
 	private import Performances::BooleanEvaluation;
 	private import Transfers::Transfer;
@@ -39,7 +40,7 @@ standard library package Observation {
 		 */
 	}
 
-	struct ChangeSignal {
+	struct ChangeSignal specializes Virtual {  //SFS (2027-01-02):  a payload must be Physical or Virtual
 		doc
 		/*
 		 * A ChangeSignal is a signal to be sent when the Boolean result of its

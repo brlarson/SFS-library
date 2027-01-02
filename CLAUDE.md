@@ -188,7 +188,9 @@ of one buffer do not overlap (`OneAtATime`): of two at once, one waits for the o
 `receiver` is `[0..1]` (2027-01-01). A send via one of the part's own ports (`Hoare::OwnPort`, primitive:  a
 port of the part, or of an action around the send, a feature group's member included, not a subpart's) names no receiver, since the part does
 not know who receives, if anyone does: it only loads the port's `outgoingBuffer`, and is done then
-(`SendViaPortSemantics`). Each interface leaving the port, none or many, moves every payload loaded with a
+(`SendViaPortSemantics`). What is sent must be `Tangibility::Physical` or `Virtual`: of a virtual thing a send sends a copy
+(`SendPerformance::sent`), and a physical thing has one `holder` at each instant, handed over (`HandOver`) from
+the part to the buffer to the transfer to the buffer to the part that accepts it. Each interface leaving the port, none or many, moves every payload loaded with a
 message of its own (`IPI::MessageInterface`: `move : MessageTransfer[0..*]`, between the ports, not their
 items), starting at the next tick, and `IPI::Forward`, given a port, sends on what arrives there. A data port is
 read, not accepted via, so a `DataConnection` instead sets the value of the target's item to the source's after
